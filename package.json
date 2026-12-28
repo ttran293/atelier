@@ -1,0 +1,33 @@
+{
+  "name": "@local/agentflow",
+  "version": "0.2.0",
+  "description": "Reusable three-stage workflow runner",
+  "main": "./dist/core.js",
+  "scripts": {
+    "build": "tsc",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "prepack": "npm run build"
+  },
+  "keywords": [],
+  "author": "",
+  "type": "module",
+  "dependencies": {
+    "@openai/codex-sdk": "0.180.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "typescript": "^5.9.3"
+  },
+  "private": true,
+  "types": "./dist/core.d.ts",
+  "bin": {
+    "agentflow": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22"
+  }
+}
