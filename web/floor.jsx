@@ -26,12 +26,18 @@ export function Floor({t,online,stamp}){
   const [inspect,select]=useState(null)
   const selected=stations.find(s=>s.id===inspect)
   return <section className="floor" aria-label="Task status" onKeyDown={e=>{if(e.key==='Escape')select(null)}}>
+    <h2 className="frameTitle">Task flow</h2>
     {running&&!online&&<p role="status">Reconnecting. Showing the last update.</p>}
     <ol className={'route'+(stations.length>6?' long':'')} aria-live="polite">
       {stations.map(s=>{
         const interactive=s.kind!=='out'&&s.items.length>0
         const content=<>
-          <Desk kind={s.kind} active={s.state==='current'}/>
+          <span className="deskArt">
+            <Desk kind={s.kind} active={s.state==='current'}/>
+            {s!==stations.at(-1)&&<svg className="handoff" aria-hidden="true" viewBox="0 0 32 14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M1 7H30 M24 1L30 7L24 13"/>
+            </svg>}
+          </span>
           <strong>{s.name}</strong>
           <small>{s.state==='done'&&<Check aria-hidden="true"/>}{s.label}</small>
         </>

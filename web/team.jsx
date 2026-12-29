@@ -11,6 +11,7 @@ export function Team({data,save,busy,go,fresh}){
   const {team,history}=data
   const [budget,setBudget]=useState(team.dailyTokens||'')
   const [capacity,setCapacity]=useState({})
+  const [settings,configure]=useState(false)
   const [more,show]=useState(false)
   useEffect(()=>setBudget(team.dailyTokens||''),[team.dailyTokens])
   const byId=new Map(history.map(h=>[h.id,h]))
@@ -27,25 +28,12 @@ export function Team({data,save,busy,go,fresh}){
     </button>)}
   </section>
   return <div className="office">
-    <div className="row"><h1>Project team</h1><button className="primary right" onClick={fresh}><Plus/>New task</button></div>
-    <p>Today · {format(team.spent)}{team.dailyTokens?' of '+format(team.dailyTokens)+' tokens':' tokens · No daily limit'}</p>
-    <div className="officeDesks">
-      {desks.map(r=><div key={r.name}>
-        <Desk kind={kind[r.name]} active={r.tasks.length>0}/>
-        <strong>{r.name}</strong>
-        <small>{r.tasks.length===0?'Available':r.tasks.length+' active'} · {r.capacity} {r.capacity===1?'slot':'slots'}</small>
-        {r.tasks.map(id=><button className="link" key={id} onClick={()=>open(id)} title={byId.get(id)?.goal}>{byId.get(id)?.goal}</button>)}
-      </div>)}
-    </div>
+    <section className="teamFrame">
+    <h1 className="frameTitle">Project team</h1>
     <div className="wrap officeTools">
-      <button className="link" onClick={()=>show(!more)} aria-expanded={more}>{more?'Show core roles':'All roles ('+team.roles.length+')'}<ChevronDown/></button>
-      <small className="right" role="status">{running.length} active · {pending.length} queued</small>
-    </div>
-    {list('In progress',running)}
-    {list('Queue',pending)}
-    {list('Needs you',attention)}
-    {!running.length&&!pending.length&&!attention.length&&<p>Your team is available. Start a task to assign work.</p>}
-    <details className="officeLimits"><summary><Settings2/>Team settings<ChevronDown/></summary>
+      <button onClick={()=>show(!more)} aria-expanded={more}>{more?'Core roles':'All roles ('+team.roles.length+')'}<ChevronDown/></button>
+      <button aria-expanded={settings} onClick={()=>configure(!settings)}><Settings2/>Team settings</button><button className="primary right" onClick={fresh}><Plus/>New task</button></div>
+    {settings&&<div className="officeLimits">
       <form onSubmit={async e=>{
         e.preventDefault()
         const values=Object.fromEntries(team.roles.map(r=>[r.name,Number(capacity[r.name]??r.capacity)]))
@@ -58,7 +46,27 @@ export function Team({data,save,busy,go,fresh}){
         <p>More slots allow more simultaneous calls. Each task keeps its own context, review and approval.</p>
         <button className="primary" disabled={busy}>Save team settings</button>
       </form>
-    </details>
+    </div>}
+    <div className="stations">
+      <h2 className="frameTitle">Workstations</h2>
+      <div className="officeDesks">
+      {desks.map(r=><div key={r.name} className={r.tasks.length?'occupied':''}>
+        <Desk kind={kind[r.name]} active={r.tasks.length>0}/>
+        <strong>{r.name}</strong>
+        <small>{r.tasks.length===0?'Available':r.tasks.length+' active'} · {r.capacity} {r.capacity===1?'slot':'slots'}</small>
+        {r.tasks.map(id=><button className="link" key={id} onClick={()=>open(id)} title={byId.get(id)?.goal}>{byId.get(id)?.goal}</button>)}
+      </div>)}
+      </div>
+    </div>
+    <div className="wrap teamMeta">
+      <span>Today · {format(team.spent)}{team.dailyTokens?' of '+format(team.dailyTokens)+' tokens':' tokens · No daily limit'}</span>
+      <span role="status">{running.length} active · {pending.length} queued</span>
+    </div>
+    </section>
+    {list('In progress',running)}
+    {list('Queue',pending)}
+    {list('Needs you',attention)}
+    {!running.length&&!pending.length&&!attention.length&&<p>Your team is available. Start a task to assign work.</p>}
     {list('Recently completed',history.filter(h=>['applied','accepted','answered','planned'].includes(h.status)).slice(0,3))}
   </div>
 }

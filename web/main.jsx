@@ -309,7 +309,7 @@ function App(){
       <div className="nav">{Object.entries(pages).map(([name,Icon])=><button key={name} className={page===name?'picked':''} onClick={()=>go(name)}><Icon/>{name}</button>)}</div>
       <div className="eyebrow">Recent tasks</div>
       <div className="recent">{history(data.history.slice(0,12))}{!data.history.length&&<small>New conversations appear here.</small>}</div>
-      <div className="bottom"><i className={'dot '+(online?'done':'')}/>{online?'Connected locally':'Reconnecting…'}<small className="right">v1.0</small></div>
+      <div className="bottom">Agentflow <small className="right">v1.0</small></div>
     </aside>
     {drawer==='picker'&&<div className="picker"><div className="row"><h2>Projects</h2><button className="right" onClick={()=>setDrawer('')}><X/></button></div>
       {data.projects.map(p=><button key={p.id} className="history" onClick={()=>p.id===project?setDrawer(''):switchProject(p.id)}><span>{p.name} · {p.active} active</span><small>{p.path}</small></button>)}
@@ -317,7 +317,7 @@ function App(){
       <button className="primary" onClick={()=>save({type:'project',path})}><Plus/>Add project</button>{err&&<p className="alert">{err}</p>}</div>}
     <main>
       <header><button className="mobile" aria-label="Navigation" onClick={()=>setDrawer('navopen')}><Menu/></button><span>{current?.name}</span><ChevronRight/><strong>{page==='Conversation'?'Task':page}</strong>
-        <button className="teamBtn right" aria-label="Team and usage" onClick={()=>setDrawer('teamopen')}><Users/> Details</button>
+        <span className={online?"connection right":"connection right offline"}>{online?"Connected":"Reconnecting"}</span><button className="teamBtn" aria-label="Team and usage" onClick={()=>setDrawer('teamopen')}><Users/> Details</button>
       </header>
       <article>
         {err&&<div role="alert" className="alert">{err} <button onClick={()=>error('')}><X/></button></div>}
