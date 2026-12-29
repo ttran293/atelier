@@ -3,6 +3,9 @@ dist/
 .env
 .env.*
 .agentflow/
+# Local dashboard state and project checkouts kept alongside the framework
+.agentflow-local/
+/projects/
 .codex/
 .npmrc
 .netrc
@@ -20,6 +23,9 @@ secrets.*
 *.log
 *.sqlite*
 *.db
+*.db-wal
+*.db-shm
+*.db-journal
 *.zip
 *.local
 .vscode/

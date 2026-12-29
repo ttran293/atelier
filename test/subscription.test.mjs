@@ -26,7 +26,7 @@ test("legacy text workflow stays read-only even if writes are allowed",async()=>
     assert.equal(req.provider,"codex");
     assert.equal(req.textOnly,true);
     assert.equal(req.write,false);
-    return req.stage==="review"?'{"approved":true,"feedback":"ok"}':"example";
+    return req.stage==="review"?'{"approved":true,"feedback":"ok","evidence":["Verified fixture"]}':"example";
   },{allowWrite:true});
 });
 test("quota errors terminate without revisions or fallback",async()=>{

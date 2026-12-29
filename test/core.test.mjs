@@ -11,7 +11,7 @@ const role = {provider:"codex", instructions:"Test"};
 const flow = workflow.parse({access:"workspace-write",plan:role,execute:role,review:role});
 test("revision receives feedback, only execution can edit",async()=>{
   const requests=[];
-  const results=["plan","draft",'{"approved":false,"feedback":"fix"}',"final",'{"approved":true,"feedback":"ok"}'];
+  const results=["plan","draft",'{"approved":false,"feedback":"fix"}',"final",'{"approved":true,"feedback":"ok","evidence":["Verified fixture"]}'];
   const result=await orchestrate(flow,"goal",async req=>{
     requests.push(req);
     return results.shift();

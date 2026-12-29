@@ -1,0 +1,335 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync,mkdirSync,writeFileSync,readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {execFileSync} from 'node:child_process';
+import {once} from 'node:events';
+import {serve} from '../dist/server.js';
+import {Store} from '../dist/store.js';
+import {Manager} from '../dist/manager.js';
+import {route,defaults} from '../dist/routing.js';
+import {workflow,orchestrate,reviewResult} from '../dist/core.js';
+
+const spec={provider:'codex',instructions:'Respect project rules',effort:'low'};
+const code=workflow.parse({access:'workspace-write',plan:spec,execute:spec,review:spec});
+const flows={code,check:{...code,access:'read-only'},brief:{...code,access:'text'}};
+const opts={goal:'Implement a feature',strategy:'team',profile:'balanced',workflow:'check',mode:'live',calls:8,write:false,automatic:true,agents:[]};
+const ok=JSON.stringify({approved:true,feedback:'checked',evidence:['fixture.txt:1']});
+const provider=async req=>{
+  req.usage(20,{input:15,cached:10,output:5});
+  return req.stage==='review'?ok:req.stage==='plan'?'proposed':'complete';
+};
+const handles=new Map();
+function project(t){
+  const root=mkdtempSync(join(tmpdir(),'agentflow-test-'));
+  mkdirSync(join(root,'.agentflow'));
+  writeFileSync(join(root,'.agentflow','workflows.json'),JSON.stringify(flows));
+  handles.set(root,[]);
+  t.after(()=>{
+    for(const db of handles.get(root))if(db.isOpen)db.close();
+    handles.delete(root);
+    rmSync(root,{recursive:true,force:true,maxRetries:3});
+  });
+  return root;
+}
+function open(t,root,invoke=provider){
+  const s=new Store(root);
+  handles.get(root).push(s.db);
+  return new Manager(s,()=>{},invoke);
+}
+async function settled(m,id){
+  for(let i=0;m.active.has(id)&&i<100;i++)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(m.active.has(id),false);
+  return m.detail(id);
+}
+const act=(m,t,action,args={})=>m.act({id:t.id,revision:t.revision,action,...args});
+test('CLI reserves review calls before editing and retains quick question rules',async()=>{
+  const requests=[];
+  const invoke=async req=>{requests.push(req);return provider(req)};
+  await assert.rejects(orchestrate({...code,maxCalls:2},'goal',invoke,{allowWrite:true}),/budget/);
+  assert.equal(requests.some(r=>r.write),false);
+  await orchestrate(code,'goal',invoke,{quick:true});
+  assert.match(requests.at(-1).instructions,/project rules/);
+  assert.equal(requests.at(-1).write,false);
+  assert.throws(()=>reviewResult('{"approved":true,"feedback":"trust me"}'),/evidence/);
+});
+test('routing chooses single, read-only investigation, full or custom teams',()=>{
+  const pick=o=>route(code,{...opts,strategy:'auto',...o},defaults);
+  assert.equal(pick({goal:'Where is the button?'}).calls,1);
+  assert.equal(pick({goal:'Audit the API'}).write,false);
+  assert.equal(pick({goal:'Audit the API'}).kind,'audit');
+  assert.deepEqual(pick({profile:'thorough',goal:'Build a UI with backend'}).queue[1].map(a=>a.name),['Architect','Frontend','Backend']);
+  assert.equal(pick({automatic:false,agents:['Backend']}).calls,4);
+});
+test('SQLite restores messages, edited plans, usage and approval checkpoints',async t=>{
+  const dir=project(t),seen=[];
+  const invoke=async req=>{seen.push(req);return provider(req)};
+  let m=open(t,dir,invoke);
+  assert.throws(()=>m.start({...opts,calls:2}),/Insufficient/);
+  let job=await settled(m,m.start(opts));
+  act(m,job,'message',{to:'Developer',text:'Keep the API'});
+  assert.throws(()=>act(m,job,'continue'),/changed/);
+  m.store.db.close();
+  m=open(t,dir,invoke);
+  job=m.detail(job.id);
+  act(m,job,'continue',{text:'edited plan'});
+  job=await settled(m,job.id);
+  const input=JSON.parse(seen.at(-1).input);
+  assert.equal(input.plan,'edited plan');
+  assert.equal(input.messages[0].text,'Keep the API');
+  act(m,job,'continue');
+  job=await settled(m,job.id);
+  assert.equal(job.status,'accepted');
+  assert.equal(JSON.parse(seen.at(-1).input).messages.length,0);
+  assert.equal(m.summaries()[0].tokens,60);
+  assert.equal(m.summaries()[0].cached,30);
+});
+test('memory is scoped, stale sources excluded and text runs do not use project notes',async t=>{
+  const root=project(t),m=open(t,root);
+  const file=join(root,'fixture.txt');
+  writeFileSync(file,'one');
+  m.store.remember('API convention','fixture.txt',false);
+  assert.equal(m.store.recall('API feature').length,1);
+  assert.equal(m.store.recall('unrelated').length,0);
+  assert.equal(open(t,project(t)).store.notes().length,0);
+  const job=await settled(m,m.start({...opts,workflow:'brief',goal:'API',strategy:'ask'}));
+  assert.deepEqual(job.memory,[]);
+  writeFileSync(file,'two');
+  assert.equal(m.store.notes()[0].stale,true);
+  assert.deepEqual(m.store.recall('API'),[]);
+});
+test('readers run concurrently, pause and stop are independent, threshold blocks the next stage',async t=>{
+  const releases=[];
+  const m=open(t,project(t),async req=>{
+    if(req.stage==='plan')await new Promise(resolve=>releases.push(resolve));
+    return provider(req);
+  });
+  const a=m.start({...opts,tokens:15}),b=m.start(opts);
+  act(m,m.detail(a),'pause');act(m,m.detail(b),'stop');
+  releases.forEach(f=>f());
+  const x=await settled(m,a);
+  assert.equal(x.status,'paused');
+  assert.equal((await settled(m,b)).status,'stopped');
+  assert.throws(()=>act(m,x,'continue'),/threshold/);
+  act(m,x,'limit',{tokens:100});
+  act(m,m.detail(a),'continue');
+  assert.equal((await settled(m,a)).status,'waiting');
+});
+test('approval without evidence fails closed, retry and human revisions work',async t=>{
+  let attempt=0;
+  const m=open(t,project(t),async req=>req.stage==='review'&&!attempt++?'{"approved":true,"feedback":"ok"}':provider(req));
+  let job=await settled(m,m.start(opts));
+  act(m,job,'continue');job=await settled(m,job.id);
+  act(m,job,'continue');job=await settled(m,job.id);
+  assert.equal(job.status,'blocked');
+  assert.match(job.error,/evidence/);
+  act(m,job,'revise',{text:'add tests'});job=await settled(m,job.id);
+  assert.equal(job.attempt,1);
+  act(m,job,'continue');
+  assert.equal((await settled(m,job.id)).status,'accepted');
+});
+test('isolated patch survives a restart, rejects conflicts and applies only the reviewed change',async t=>{
+  const root=project(t),file=join(root,'fixture.txt');
+  const git=(...args)=>execFileSync('git',args,{cwd:root,windowsHide:true});
+  git('init','-q');writeFileSync(file,'old\n');git('add','fixture.txt');
+  git('-c','user.name=Test','-c','user.email=test@example.org','commit','-qm','base');
+  const invoke=async req=>{
+    if(req.write)writeFileSync(join(req.directory,'fixture.txt'),'new\n');
+    if(req.stage==='review')assert.equal(readFileSync(join(req.directory,'fixture.txt'),'utf8').trim(),'new');
+    return provider(req);
+  };
+  let m=open(t,root,invoke);
+  assert.throws(()=>m.start({...opts,workflow:'code'}),/Confirm/);
+  let job=await settled(m,m.start({...opts,workflow:'code',write:true}));
+  act(m,job,'continue');job=await settled(m,job.id);
+  assert.match(job.diff,/\+new/);
+  assert.equal(readFileSync(file,'utf8'),'old\n');
+  m.store.db.close();m=open(t,root,invoke);
+  act(m,m.detail(job.id),'continue');
+  job=await settled(m,job.id);
+  assert.equal(job.status,'review changes',job.error);
+  writeFileSync(file,'unrelated\n');
+  assert.throws(()=>act(m,job,'apply'),/clean/);
+  writeFileSync(file,'old\n');
+  act(m,m.detail(job.id),'apply');
+  assert.equal(readFileSync(file,'utf8').trim(),'new');
+  assert.equal(m.detail(job.id).status,'applied');
+});
+test('dashboard serves React, blocks cross-origin actions and keeps registered projects separate',async t=>{
+  const root=project(t),other=project(t);
+  const server=serve(root,provider);
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  try{
+    const origin='http://127.0.0.1:'+server.address().port;
+    const post=(body,from=origin)=>fetch(origin+'/api',{method:'POST',headers:{origin:from,'X-Agentflow':'1','Content-Type':'application/json'},body:JSON.stringify(body)});
+    assert.equal((await fetch(origin+'/main.js')).status,200);
+    assert.equal((await post({type:'start',options:opts},'https://other.invalid')).status,403);
+    const id=(await (await post({type:'project',path:other})).json()).project;
+    const task=await (await post({type:'start',options:{...opts,mode:'demo'}})).json();
+    assert.ok(task.id);
+    const get=async path=>(await fetch(origin+'/api'+path,{headers:{'X-Agentflow':'1'}})).json();
+    assert.equal((await get('?project='+id)).history.length,0);
+    assert.equal((await get('?task='+task.id)).task.status,'waiting');
+    writeFileSync(join(root,'.agentflow','workflows.json'),JSON.stringify({...flows,extra:code}));
+    assert.ok((await get('')).flows.extra);
+  }finally{server.close();await once(server,'close');}
+});
+
+test('a directed question takes one call, a mid-task consult preserves the remaining stages',async t=>{
+  const m=open(t,project(t));
+  const single=await settled(m,m.start({...opts,strategy:'auto',goal:'@Backend inspect the data model'}));
+  assert.equal(single.steps[0].name,'Backend');
+  assert.equal(single.status,'answered');
+  let task=await settled(m,m.start(opts));
+  act(m,task,'consult',{to:'QA',text:'look for edge cases'});
+  task=await settled(m,task.id);
+  assert.equal(task.steps.at(-1).name,'QA');
+  assert.equal(task.queue[0][0].name,'Developer');
+  assert.equal(task.messages[0].to,'QA');
+});
+test('plan continuation skips planning and retains its source conversation',async t=>{
+  const m=open(t,project(t));
+  const source=await settled(m,m.start({...opts,strategy:'plan'}));
+  assert.equal(source.status,'planned');
+  const child=await settled(m,m.start({...opts,parent:source.id,plan:'edited'}));
+  assert.equal(child.steps[0].name,'Developer');
+  assert.equal(child.plan,'edited');
+  assert.match(child.context,/proposed/);
+  assert.throws(()=>m.start({...opts,parent:source.id,mode:'demo'}),/same/);
+});
+test('browser event stream supports same-origin connections without Origin header',async t=>{
+  const server=serve(project(t),provider);
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  const origin='http://127.0.0.1:'+server.address().port;
+  const controller=new AbortController();
+  try{
+    const response=await fetch(origin+'/events',{signal:controller.signal});
+    assert.equal(response.status,200);
+    const reader=response.body.getReader();
+    assert.match(Buffer.from((await reader.read()).value).toString(),/ready/);
+    await fetch(origin+'/api',{method:'POST',headers:{origin,'Content-Type':'application/json','X-Agentflow':'1'},body:JSON.stringify({type:'start',options:{...opts,mode:'demo'}})});
+    assert.match(Buffer.from((await reader.read()).value).toString(),/refresh/);
+  }finally{controller.abort();server.close();server.closeAllConnections();await once(server,'close');}
+});
+
+const rejected=JSON.stringify({approved:false,feedback:'Check keyboard navigation',evidence:['Missing verification']});
+test('same-task review uses only a reviewer, retains evidence across restarts and respects call limits',async t=>{
+  const root=project(t);
+  const seen=[];
+  const invoke=async req=>{
+    seen.push(req);
+    if(req.stage==='review'&&seen.length===3)return rejected;
+    return provider(req);
+  };
+  let m=open(t,root,invoke);
+  let job=await settled(m,m.start({...opts,calls:3}));
+  for(let i=0;i<2;i++){act(m,job,'continue');job=await settled(m,job.id)}
+  assert.equal(job.status,'needs-review');
+  assert.throws(()=>act(m,job,'rereview'),/Insufficient calls/);
+  act(m,job,'limit',{calls:4});
+  assert.throws(()=>act(m,job,'approve',{override:true}),/changed/);
+  m.store.db.close();
+  m=open(t,root,invoke);
+  act(m,m.detail(job.id),'rereview',{text:'Arrow keys verified.'});
+  const result=await settled(m,job.id);
+  assert.equal(result.status,'accepted');
+  assert.equal(result.attempt,0);
+  assert.deepEqual(seen.map(r=>r.stage),['plan','execute','review','review']);
+  const request=JSON.parse(seen.at(-1).input);
+  assert.equal(request.messages.at(-1).text,'Arrow keys verified.');
+  assert.equal(request.feedback,'Check keyboard navigation');
+  assert.equal(result.steps[2].output,rejected);
+  assert.equal(m.summaries().length,1);
+});
+
+for(const state of ['absent','uncommitted','committed']){
+  const present=state!=='absent';
+  test('human approval protects the exact patch, '+state,async t=>{
+    const root=project(t),file=join(root,'fixture.txt');
+    const git=(...args)=>execFileSync('git',args,{cwd:root,windowsHide:true});
+    git('init','-q');writeFileSync(file,'old\n');git('add','fixture.txt');
+    git('-c','user.name=Test','-c','user.email=test@example.org','commit','-qm','base');
+    writeFileSync(join(root,'.agentflow','workflows.json'),JSON.stringify({code:{...code,maxRevisions:0}}));
+    const m=open(t,root,async req=>{
+      if(req.write)writeFileSync(join(req.directory,'fixture.txt'),'new\n');
+      if(req.stage==='review'){
+        assert.equal(readFileSync(join(req.directory,'fixture.txt'),'utf8').trim(),'new');
+        return rejected;
+      }
+      return provider(req);
+    });
+    let job=await settled(m,m.start({...opts,workflow:'code',write:true}));
+    for(let i=0;i<2;i++){act(m,job,'continue');job=await settled(m,job.id)}
+    if(present)writeFileSync(file,'new\n');
+    if(state==='committed')git('-c','user.name=Test','-c','user.email=test@example.org','commit','-qam','apply patch');
+    act(m,job,'rereview',{text:'Please review again.'});
+    job=await settled(m,job.id);
+    assert.equal(job.status,'needs-review',job.error);
+    assert.equal(job.alreadyPresent,present);
+    assert.equal(job.steps.filter(s=>s.stage==='execute').length,1);
+    assert.throws(()=>act(m,job,'approve'),/Confirm/);
+    assert.throws(()=>act(m,job,'approve',{override:true,alreadyPresent:!present}),/Checkout changed/);
+    act(m,job,'approve',{override:true,alreadyPresent:present,text:'I verified it.'});
+    const saved=m.detail(job.id);
+    assert.equal(saved.status,'applied');
+    assert.equal(saved.approval.note,'I verified it.');
+    assert.equal(saved.approval.alreadyPresent,present);
+    assert.equal(saved.steps.at(-1).output,rejected);
+    assert.equal(readFileSync(file,'utf8').trim(),'new');
+    assert.throws(()=>act(m,saved,'approve',{override:true}),/unavailable/);
+  });
+}
+
+test('shared role limits, priority and independent assignments',async t=>{
+  const releases=[],order=[];
+  const m=open(t,project(t),async req=>{
+    order.push(JSON.parse(req.input).goal);
+    if(order.length===1)await new Promise(resolve=>releases.push(resolve));
+    return provider(req);
+  });
+  const ask=goal=>m.start({...opts,goal,strategy:'ask'});
+  const a=ask('first'),b=ask('second'),c=ask('third');
+  assert.deepEqual(m.team().queue,[b,c]);
+  act(m,m.detail(c),'priority',{priority:'high'});
+  assert.deepEqual(m.team().queue,[c,b]);
+  const d=ask('@QA check issue');
+  assert.equal((await settled(m,d)).status,'answered');
+  releases[0]();
+  await settled(m,a);
+  assert.deepEqual(order,['first','@QA check issue','third','second']);
+  assert.equal(m.detail(b).status,'answered');
+});
+test('dependencies wait for success and daily thresholds survive restart',async t=>{
+  const root=project(t),m=open(t,root);
+  m.configure({capacity:{Manager:2},dailyTokens:60});
+  const first=m.start(opts);
+  await settled(m,first);
+  const next=m.start({...opts,strategy:'ask',dependsOn:first});
+  assert.equal(m.detail(next).status,'queued');
+  for(let i=0;i<2;i++){
+    act(m,m.detail(first),'continue');
+    await settled(m,first);
+  }
+  assert.equal(m.detail(first).status,'accepted');
+  assert.equal(m.detail(next).status,'blocked');
+  assert.match(m.detail(next).error,/daily token/);
+  const again=open(t,root);
+  assert.equal(again.team().spent,60);
+  assert.equal(again.team().roles[0].capacity,2);
+  again.configure({capacity:{Manager:2},dailyTokens:100});
+  act(again,again.detail(next),'continue');
+  assert.equal((await settled(again,next)).status,'answered');
+});
+test('queued work can be paused and cancelled independently',async t=>{
+  const m=open(t,project(t));
+  const first=m.start(opts);
+  await settled(m,first);
+  const next=m.start({...opts,dependsOn:first});
+  act(m,m.detail(next),'pause');
+  assert.equal(m.detail(next).status,'paused');
+  act(m,m.detail(next),'continue');
+  assert.equal(m.detail(next).status,'queued');
+  act(m,m.detail(next),'stop');
+  assert.deepEqual(m.team().queue,[]);
+});
