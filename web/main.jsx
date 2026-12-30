@@ -1,15 +1,16 @@
 import React,{useState as state,useEffect as effect,useRef as ref} from 'react'
 import {Message} from './message.jsx'
 import {Attach,Gallery} from './files.jsx'
-import {Team} from './team.jsx'
-import {Floor} from './floor.jsx'
+import {CheckReports} from './floor.jsx'
+import {usePreference} from './preference.jsx'
+import {Team,TeamDetails} from './team.jsx'
 import {Decision} from './decision.jsx'
 import {createRoot} from 'react-dom/client'
-import {Workflow,DraftingCompass,Plus,SquarePen,History,Users,BookOpen,GitBranch,ChartNoAxesCombined,ChevronDown,ChevronRight,ArrowUp,ArrowRight,Menu,X,Settings2,Pause,Play,Square,Check,RotateCcw,Folder,ChevronsUpDown,MessageSquare,ShieldCheck,Trash2,Pencil,Clock3,Radio,FileDiff,SlidersHorizontal,Brain,AtSign,Copy,Save,Paperclip} from 'lucide-react'
+import {PanelLeftClose,PanelLeftOpen,Workflow,DraftingCompass,Plus,History,Users,BookOpen,GitBranch,ChartNoAxesCombined,ChevronDown,ChevronRight,ArrowUp,ArrowRight,Menu,X,Settings2,Pause,Play,Square,Check,RotateCcw,Folder,ChevronsUpDown,MessageSquare,ShieldCheck,Trash2,Pencil,Clock3,Radio,FileDiff,SlidersHorizontal,Brain,AtSign,Copy,Save,Paperclip} from 'lucide-react'
 
 const fmt=n=>n==null?'—':n.toLocaleString()
 const stamp=s=>new Date(s).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
-const pages={Team:Workflow,History,Agents:Users,Workflows:GitBranch,Memory:BookOpen,Usage:ChartNoAxesCombined}
+const pages={Workspace:Workflow,History,Agents:Users,Workflows:GitBranch,Memory:BookOpen,Usage:ChartNoAxesCombined}
 const running=['running','pausing','stopping']
 const pending=['waiting','paused','blocked','needs-review','review changes']
 const open=t=>t.status==='queued'||running.includes(t.status)||pending.includes(t.status)
@@ -71,36 +72,45 @@ function Roster({t,preview,data}){
     {t&&<div className="section"><h3>Task details</h3><p>{t.options.profile} · {t.options.workflow}</p><p>{t.steps.length} of {t.maxCalls} calls{t.options.autopilot&&running.includes(t.status)?" · Automatic":""}</p><p>{t.write?'Isolated edits':t.options.mode==='demo'?'Simulation':'Read only'}</p><p>{t.memory.length} memory notes</p></div>}
   </>
 }
-function Composer({data,draft:o,setDraft,preview,start,project,busy,error}){
+function Composer({data,draft:o,setDraft,preview,start,busy,focused}){
   const [settings,toggle]=state(false),[reading,pending]=state(false)
+  effect(()=>{if(!o.goal&&!o.parent){toggle(false);mention(false)}},[o.parent,o.goal])
   const patch=v=>setDraft(prev=>({...prev,...v,write:false}))
+  const [mentions,mention]=state(false)
   const write=preview?.write
   const over=preview?.calls>preview?.maxCalls
 
   return <>
-    <h1>New task</h1>
+
     {o.parent&&<div className="notice">Continuing a previous {o.plan?'plan':'conversation'} <button onClick={()=>patch({parent:undefined,plan:undefined})}>Detach</button></div>}
-    <div className="composer"><Attach files={o.attachments} change={attachments=>setDraft(prev=>({...prev,attachments,write:false}))} pending={pending}><textarea aria-label="Task prompt" value={o.goal} maxLength={16000} onChange={e=>patch({goal:e.target.value})} placeholder="Describe a task, ask a question, or mention @QA…"/></Attach>
-      <div className="toolbar">
-        <Select label="Strategy" value={o.strategy} set={strategy=>patch({strategy,plan:undefined})} items={[['auto','Auto-select team'],['ask','Quick question'],['plan','Plan only'],['team','Full team']]}/>
+    <div className="composer"><Attach files={o.attachments} change={attachments=>setDraft(prev=>({...prev,attachments,write:false}))} pending={pending} tools={<>
+        <button className="link" aria-expanded={mentions} onClick={()=>mention(!mentions)}><AtSign/>Mention</button>
         <button className="link" aria-expanded={settings} onClick={()=>toggle(!settings)}><SlidersHorizontal/>Options</button>
-      </div>
+        <button className="primary right" disabled={busy||reading||!preview||!o.goal.trim()||/^@[\w-]+\s*$/.test(o.goal)||over||(write&&!o.write)} onClick={start}>Start task <ArrowUp/></button>
+      </>}><textarea disabled={busy} aria-label="Task prompt" value={o.goal} maxLength={16000} onChange={e=>patch({goal:e.target.value})} placeholder={o.parent?"Continue the selected work…":focused?"Give the team another task or paste a screenshot…":"What should the team work on? Ask a question or paste a screenshot…"}/></Attach>
+      {mentions&&<div className="wrap mentionChoices">{['Manager','Developer','Reviewer',...data.agents.map(a=>a.name)].map(name=><button key={name} onClick={()=>{
+        patch({goal:'@'+name+' '+o.goal.replace(/^@[\w-]+\s*/,''),strategy:'auto',plan:undefined});mention(false);document.querySelector('[aria-label="Task prompt"]')?.focus()
+      }}>@{name}</button>)}</div>}
     </div>
     {settings&&<div className="panel">
+      <Field title="Strategy">
+        <Select label="Strategy" value={o.strategy} set={strategy=>patch({strategy,plan:undefined})} items={[['auto','Auto-select team'],['ask','Quick question'],['plan','Plan only'],['team','Full team']]}/>
+      </Field>
+      <Field title="Model override"><input placeholder="Use each role’s model" value={o.model||''} onChange={e=>patch({model:e.target.value.trim()||undefined})}/></Field>
       <Field title="Workflow"><Select label="Workflow" value={o.workflow} items={Object.keys(data.flows)} set={workflow=>patch({workflow,parent:undefined,plan:undefined})}/></Field>
       <Field title="Level of detail"><Select label="Profile" value={o.profile} set={profile=>patch({profile})} items={[['economy','Economy'],['balanced','Balanced'],['thorough','Thorough']]}/></Field>
       <Limits o={o} set={patch}/>
       <label className="check"><input type="checkbox" checked={o.automatic} onChange={e=>patch({automatic:e.target.checked})}/>Choose specialists automatically</label>
       {!o.automatic&&<div className="wrap">{data.agents.map(a=><label className="check" key={a.name}><input type="checkbox" checked={o.agents.includes(a.name)} onChange={e=>patch({strategy:'team',agents:e.target.checked?[...o.agents,a.name]:o.agents.filter(n=>n!==a.name)})}/>{a.name}</label>)}</div>}
       <small>Use the full team to assign extra agents. Specialists work read-only.</small>
-    </div>}
     <div className="queueOptions">
       <Field title="Priority"><Select label="Priority" value={o.priority||'normal'} set={priority=>patch({priority})} items={[['high','High'],['normal','Normal'],['low','Low']]}/></Field>
       <Field title="Start after"><Select label="Dependency" value={o.dependsOn||''} set={id=>patch({dependsOn:id||undefined})} items={[['','No dependency'],...data.history.filter(h=>open(h)&&h.mode==='live').map(h=>[h.id,h.goal+' · '+stamp(h.updated)])]}/></Field>
     </div>
+    </div>}
     {o.plan&&<Field title="Saved plan"><textarea value={o.plan} onChange={e=>patch({plan:e.target.value})}/></Field>}
-    {preview&&<div className="previewRoute">
-      <details><summary><strong>{preview.queue.map(b=>b.map(a=>a.name).join(' + ')).join(' → ')}</strong><ChevronDown/></summary>
+    {o.goal.trim()&&preview&&<div className="previewRoute">
+      <details><summary><strong>{write?'Isolated edits':'Read only'} · {preview.calls} {preview.calls===1?'call':'calls'} · {preview.queue.map(b=>b.map(a=>a.name).join(' + ')).join(' → ')}</strong><ChevronDown/></summary>
       <small>{preview.calls} planned · {preview.maxCalls} calls allowed · {preview.flow.maxRevisions} revisions allowed</small>
       {preview.queue.map((b,i)=><div className="batch" key={i}><span className="num">{i+1}</span><div>{b.map(a=><details key={a.name}><summary><Avatar name={a.name}/><strong>{a.name}</strong><small>{a.model||'Default model'} · {a.effort||'default effort'}</small><ChevronDown/></summary><p>{a.instructions}</p></details>)}</div>{b.length>1&&<small>Parallel</small>}</div>)}
       <p>{preview.maxTokens?'Token threshold · '+fmt(preview.maxTokens):'No task token limit'}</p>
@@ -117,9 +127,6 @@ function Composer({data,draft:o,setDraft,preview,start,project,busy,error}){
       {preview.queue.length>1&&<label className="check"><input type="checkbox" checked={!!o.autopilot} onChange={e=>patch({autopilot:e.target.checked})}/>Continue automatically{write?' through checks and revisions. Stop before applying.':' between steps.'}</label>}
       {write&&<div className="notice"><label className="check"><input type="checkbox" checked={o.write} onChange={e=>setDraft({...o,write:e.target.checked})}/>Let the team edit a separate copy</label><p>Start with a clean Git project. You approve changes before they reach your files.</p></div>}
     </div>}
-    <div className="row launch"><small>{write?'Live agents will prepare changes for your approval.':'Live agents will read your project without editing it.'}</small>
-        <button className="primary right" disabled={busy||reading||!preview||!o.goal.trim()||over||(write&&!o.write)} onClick={start}>Start task <ArrowUp/></button>
-    </div>
   </>
 }
 function Diff({text,applied}){
@@ -155,10 +162,9 @@ function Task({t,online,act,busy,follow,remember,agents,parent}){
   const title=goal.match(/^.{1,105}?[.!?](?=\s|$)/)?.[0]|| (goal.length>105?goal.slice(0,100)+'…':goal)
   const diff=t.diff&&<Diff text={t.diff} applied={t.status==='applied'||t.alreadyPresent}/>
   return <>
-    <h1>{title}</h1>
-    {(title!==goal||!!t.attachments?.length)&&<details className="original"><summary><Paperclip/>Full request{t.attachments?.length?" · "+t.attachments.length+" attached":""} <ChevronDown/></summary><Gallery files={t.attachments}/><Message>{goal}</Message></details>}
-    <div className="row taskmeta">{!decision&&<Tag status={t.status}/>}<small>{t.options.mode==='demo'?'Archived demo · ':''}{t.steps.length} of {t.maxCalls} calls · <span title="Reported usage. Atelier checks the threshold before each stage. A running stage can exceed it.">{fmt(t.steps.reduce((n,s)=>n+(s.tokens??0),0))}{t.maxTokens?' of '+fmt(t.maxTokens)+' tokens':' tokens · No task token limit'}</span></small>
-    {active&&<button className="right" disabled={busy||t.status!=='running'} onClick={()=>act({action:'pause'})}><Pause/>Pause after stage</button>}
+    <CheckReports t={t} stamp={stamp}/>
+    {(title!==goal||goal.length>100||!!t.attachments?.length)&&<details className="original"><summary><Paperclip/>Full request{t.attachments?.length?" · "+t.attachments.length+" attached":""} <ChevronDown/></summary><Gallery files={t.attachments}/><Message>{goal}</Message></details>}
+    <div className="row taskmeta">{active&&<button className="right" disabled={busy||t.status!=='running'} onClick={()=>act({action:'pause'})}><Pause/>Pause after stage</button>}
     {open(t)&&!decision&&<button className="danger" disabled={busy} onClick={()=>act({action:'stop'})}><Square/>Stop</button>}</div>
     {t.options.parent&&<button className="link parent" onClick={parent}>← Return to original task</button>}
     {t.error&&<div className="alert">{t.error}</div>}
@@ -167,7 +173,6 @@ function Task({t,online,act,busy,follow,remember,agents,parent}){
       <div className="wrap foot"><Select label="Queue priority" value={t.options.priority||'normal'} set={priority=>act({action:'priority',priority})} items={[['high','High priority'],['normal','Normal priority'],['low','Low priority']]}/>
       <button disabled={busy} onClick={()=>act({action:'pause'})}>Pause task</button></div>
     </div>}
-    <Floor key={t.id} t={t} online={online} stamp={stamp}/>
     {decision?<Decision key={t.status} t={t} act={act} busy={busy} limits={adjust}>{diff}</Decision>:diff}
     {!(decision||waiting||active)&&!t.approval&&<>
     {t.memory.length>0&&<details><summary><BookOpen/>Context used · {t.memory.length} notes</summary>{t.memory.map((n,i)=><p key={i}>{n.source} · {n.text}</p>)}</details>}
@@ -196,7 +201,7 @@ function Task({t,online,act,busy,follow,remember,agents,parent}){
       </details>{waiting&&adjust}
     </div>}
     {(decision||active||waiting||t.approval)&&<>
-      <h3 className="activity">Activity</h3>
+      <details className="activityLog"><summary>Activity · {t.steps.length} {t.steps.length===1?'call':'calls'} <ChevronDown/></summary>
       {t.memory.length>0&&<details><summary>Context · {t.memory.length} notes <ChevronDown/></summary>{t.memory.map((n,i)=><p key={i}>{n.source} · {n.text}</p>)}</details>}
       {t.steps.map((s,i)=><React.Fragment key={i}>
         <details className="stage" open={s.status==='running'||(waiting&&!decision&&i===t.steps.length-1)}>
@@ -206,6 +211,7 @@ function Task({t,online,act,busy,follow,remember,agents,parent}){
         </details>
       </React.Fragment>)}
       {t.messages.filter(m=>m.after>=t.steps.length).map((m,j)=><p className="mine" key={j}>@{m.to} {m.text}</p>)}
+      </details>
     </>}
     {!active&&<div className="wrap foot">
       {decision&&<button className="danger" disabled={busy} onClick={()=>act({action:'stop'})}>Stop task</button>}<button onClick={()=>follow(false)}><MessageSquare/>Start follow-up</button>
@@ -239,13 +245,15 @@ function Settings({page,data,save,seed}){
 }
 const initialView=new URLSearchParams(location.search)
 function App(){
-  const [project,projectSet]=state(initialView.get('project')||'home'),[page,setPage]=state(initialView.get('task')?'Conversation':'Team'),[id,select]=state(initialView.get('task')||''),[data,load]=state(null)
+  const [sidebar,setSidebar]=usePreference('sidebar','compact')
+  const compact=sidebar==='compact'
+  const toggleLabel=compact?'Expand sidebar':'Collapse sidebar'
+  const [project,projectSet]=state(initialView.get('project')||'home'),[page,setPage]=state('Workspace'),[id,select]=state(initialView.get('task')||''),[data,load]=state(null)
   const [draft,setDraft]=state(initial),[preview,setPreview]=state(null),[err,error]=state(''),[busy,setBusy]=state(false)
   const [online,connected]=state(false),[drawer,setDrawer]=state(''),[seed,setSeed]=state(''),[saved,setSaved]=state('')
   const [path,setPath]=state(''),[routingError,routeError]=state('')
   const counter=ref(0)
-  const go=(p,key='')=>{setDrawer('');setPage(p);select(key);setSeed('');error('');setSaved('');window.scrollTo(0,0)}
-  const fresh=()=>{go('New task');setDraft({...initial,workflow:Object.keys(data.flows)[0]})}
+  const go=(p,key='')=>{setDrawer('');setPage(p);select(key);setSeed('');error('');setSaved('');if(page!=='Workspace'||p!=='Workspace')window.scrollTo(0,0)}
   async function refresh(){
     const request=++counter.current
     try{const d=await api(project,null,id);if(counter.current!==request)return
@@ -268,24 +276,24 @@ function App(){
   const fingerprint=data?.raw+JSON.stringify(data?.agents)
   const routeKey=JSON.stringify({...draft,scope:undefined,attachments:undefined,checks:undefined,autopilot:undefined,write:false})
   effect(()=>{
-    if(page!=='New task'||!data)return
+    if(page!=='Workspace'||!data||!draft.goal.trim()){setPreview(null);routeError('');return}
     let ok=true;setPreview(null);routeError('')
     const timer=setTimeout(async()=>{
       try{const p=await api(project,{type:'preview',options:{...draft,attachments:undefined,scope:undefined,checks:undefined,goal:draft.goal.trim()||'Build a feature'}})
-        if(ok)setPreview(p)
+        if(ok)setPreview({...p,routeKey})
       }catch(e){if(ok)routeError(e.message)}
     },160)
     return ()=>{ok=false;clearTimeout(timer)}
   },[routeKey,fingerprint,page,project])
   function switchProject(key){
-    projectSet(key);load(null);go('Team');setDraft(initial)
+    projectSet(key);load(null);go('Workspace');setDraft(initial);setPreview(null)
   }
   async function save(body){
     if(busy)return false
     setBusy(true);error('');setSaved('')
     try{
       const result=await api(project,body)
-      if(result.id)go('Conversation',result.id)
+      if(result.id){setDraft({...initial,workflow:draft.workflow});setPreview(null);go('Workspace');window.scrollTo(0,0)}
       else if(result.project){setPath('');if(result.project===project){setDrawer('');refresh()}else switchProject(result.project)}
       else{await refresh();if(body.type!=='command')setSaved('Saved')}
       return true
@@ -295,46 +303,52 @@ function App(){
   if(!data)return <div className="loading">{err?<>{err} <a href="/">Open workspace</a></>:'Opening Atelier…'}</div>
   const current=data.projects.find(p=>p.id===project),t=data.task?.id===id?data.task:null
   const follow=resume=>{
+    if((draft.goal.trim()||draft.attachments?.length)&&!window.confirm('Replace the current draft with this follow-up?'))return
     setDraft({...t.options,dependsOn:undefined,priority:'normal',mode:'live',attachments:t.attachments||[],checks:[],goal:resume?t.options.goal:'',parent:t.options.mode==='live'?t.id:undefined,plan:resume?t.plan:undefined,strategy:resume?'team':'auto',write:false})
-    go('New task')
+    go('Workspace',t.id);requestAnimationFrame(()=>document.querySelector('[aria-label="Task prompt"]')?.focus())
   }
-  const history=rows=>rows.map(h=><button className={'history '+(id===h.id?'picked':'')} key={h.id} onClick={()=>go('Conversation',h.id)}>
+  const history=rows=>rows.map(h=><button className={'history '+(id===h.id?'picked':'')} key={h.id} onClick={()=>go('Workspace',h.id)}>
     <span title={h.goal}>{h.goal}</span><small>{page==='History'&&stamp(h.updated)+' · '}{({'needs-review':'Changes requested','review changes':'Awaiting approval'})[h.status]||h.status}{h.mode==='demo'?' · Demo':''}</small></button>)
-  return <div className={'shell '+drawer}>
+  return <div className={'shell '+drawer+(compact?' compact':'')}>
     {drawer&&<button className="scrim" aria-label="Close sidebar" onClick={()=>setDrawer('')}/>}
-    <aside>
-      <div className="brand"><span><DraftingCompass/></span>Atelier</div>
-      <button className="project" onClick={()=>setDrawer(drawer==='picker'?'':'picker')}><Folder/><span>{current?.name}</span><ChevronsUpDown className="right"/></button>
-      <button className="new" onClick={fresh}><SquarePen/>New task</button>
-      <div className="nav">{Object.entries(pages).map(([name,Icon])=><button key={name} className={page===name?'picked':''} onClick={()=>go(name)}><Icon/>{name}</button>)}</div>
-      <div className="eyebrow">Recent tasks</div>
-      <div className="recent">{history(data.history.slice(0,12))}{!data.history.length&&<small>New conversations appear here.</small>}</div>
-      <div className="bottom">Atelier <small className="right">v1.0</small></div>
+    <aside id="navigation">
+      <div className="brand"><span><DraftingCompass/></span><b>Atelier</b>
+        <button className="sidebarToggle" aria-controls="navigation" aria-expanded={!compact} aria-label={toggleLabel} title={toggleLabel} onClick={()=>setSidebar(compact?'expanded':'compact')}>
+          {compact?<PanelLeftOpen/>:<PanelLeftClose/>}
+        </button></div>
+      <button className="project" title={current?.name} aria-label={current?.name} onClick={()=>setDrawer(drawer==='picker'?'':'picker')}><Folder/><span>{current?.name}</span><ChevronsUpDown className="right"/></button>
+      <div className="nav">{Object.entries(pages).map(([name,Icon])=><button key={name} title={name==='Memory'?'Knowledge':name} aria-label={name==='Memory'?'Knowledge':name} className={page===name?'picked':''} onClick={()=>go(name)}><Icon/><span>{name==='Memory'?'Knowledge':name}</span></button>)}</div>
+
     </aside>
     {drawer==='picker'&&<div className="picker"><div className="row"><h2>Projects</h2><button className="right" onClick={()=>setDrawer('')}><X/></button></div>
       {data.projects.map(p=><button key={p.id} className="history" onClick={()=>p.id===project?setDrawer(''):switchProject(p.id)}><span>{p.name} · {p.active} active</span><small>{p.path}</small></button>)}
       <Field title="Path to a trusted Git project"><input value={path} onChange={e=>setPath(e.target.value)} placeholder="Absolute project directory"/></Field>
       <button className="primary" onClick={()=>save({type:'project',path})}><Plus/>Add project</button>{err&&<p className="alert">{err}</p>}</div>}
     <main>
-      <header><button className="mobile" aria-label="Navigation" onClick={()=>setDrawer('navopen')}><Menu/></button><span>{current?.name}</span><ChevronRight/><strong>{page==='Conversation'?'Task':page}</strong>
-        <span className={online?"connection right":"connection right offline"}>{online?"Connected":"Reconnecting"}</span><button className="teamBtn" aria-label="Team and usage" onClick={()=>setDrawer('teamopen')}><Users/> Details</button>
+      <header><button className="mobile" aria-label="Navigation" onClick={()=>setDrawer('navopen')}><Menu/></button><span>{current?.name}</span><ChevronRight/><strong>{page==='Memory'?'Knowledge':page}</strong>
+        <div className="topStats right">
+          {!online?<span className="connection offline" role="status">Reconnecting</span>:data.team&&<span>Today · {fmt(data.team.spent)} tokens · {data.team.dailyTokens?fmt(data.team.dailyTokens)+' daily limit':'No daily limit'}</span>}
+        </div><button className="teamBtn" aria-label="Details" aria-expanded={drawer==='teamopen'} onClick={()=>setDrawer('teamopen')}><Users/> Details</button>
       </header>
       <article>
         {err&&<div role="alert" className="alert">{err} <button onClick={()=>error('')}><X/></button></div>}
         {saved&&<small className="saved">✓ {saved}</small>}
-        {page==='Team'&&data.team&&<Team key={project} {...{data,save,busy,go,fresh}}/>}
-        {page==='New task'&&<><Composer {...{data,draft,setDraft,preview,project,busy}} start={()=>save({type:'start',options:{...draft,mode:'live',scope:draft.write?draft.scope?.map(p=>p.trim()).filter(Boolean):[],checks:draft.write?draft.checks:[]}})}/>{routingError&&<p className="alert">{routingError}</p>}</>}
-        {page==='Conversation'&&t&&<Task key={id} parent={()=>go('Conversation',t.options.parent)} agents={data.agents} {...{t,busy,follow,online}} act={command=>save({type:'command',command:{...command,id,revision:t.revision}})} remember={()=>{go('Memory');setSeed(t.steps.filter(s=>s.output&&s.stage!=='review').at(-1)?.output?.slice(0,4000)||'')}}/>}
+        {page==='Workspace'&&data.team&&<Team key={project} {...{data,go,t,online}}
+          composer={<div className="assignment"><Composer focused={!!t} {...{data,draft,setDraft,busy}} preview={preview?.routeKey===routeKey?preview:null} start={()=>save({type:'start',options:{...draft,mode:'live',scope:draft.write?draft.scope?.map(p=>p.trim()).filter(Boolean):[],checks:draft.write?draft.checks:[]}})}/>{routingError&&<p className="alert">{routingError}</p>}</div>}>
+          {t&&<section className="focusedTask"><Task key={id} parent={()=>go('Workspace',t.options.parent)} agents={data.agents} {...{t,busy,follow,online}} act={command=>save({type:'command',command:{...command,id,revision:t.revision}})} remember={()=>{go('Memory');setSeed(t.steps.filter(s=>s.output&&s.stage!=='review').at(-1)?.output?.slice(0,4000)||'')}}/></section>}
+        </Team>}
         {page==='History'&&<><h1>Task history</h1><p>{data.history.length} saved conversations in {current?.name}</p>{history(data.history)}</>}
         {page==='Usage'&&<><h1>Usage</h1><p>Live dashboard tasks · {data.history.filter(h=>h.mode==='live').length} runs</p><div className="panel"><Usage large rows={data.history.filter(h=>h.mode==='live').map(h=>({...h,outputTokens:h.output}))}/></div>
-          {data.history.map(h=><button key={h.id} className="history" onClick={()=>go('Conversation',h.id)}><span>{h.goal}</span><small>{h.mode} · {h.calls} calls · {fmt(h.tokens)} tokens · {stamp(h.updated)}</small></button>)}
+          {data.history.map(h=><button key={h.id} className="history" onClick={()=>go('Workspace',h.id)}><span>{h.goal}</span><small>{h.mode} · {h.calls} calls · {fmt(h.tokens)} tokens · {stamp(h.updated)}</small></button>)}
           {data.terminal.length>0&&<><h2 className="foot">CLI and earlier runs</h2><p>Reported separately because only totals were recorded.</p>
             {data.terminal.map(h=><div className="history" key={h.id}><span>{h.name} · {h.status}</span><small>{h.demo?'demo':'live'} · {h.calls} calls · {fmt(h.tokens)} tokens · {stamp(h.updated)}</small></div>)}</>}</>}
         {['Agents','Memory','Workflows'].includes(page)&&<Settings key={page+project} {...{data,save,page,seed}}/>}
       </article>
     </main>
-    <section className="rail"><div className="railhead"><Radio/>Workspace <button className="right teamBtn" aria-label="Close team" onClick={()=>setDrawer('')}><X/></button></div>
-      {page==='Team'&&data.team?<div className="section"><h3>Project usage</h3><Usage rows={data.history.filter(h=>h.mode==='live').map(h=>({...h,outputTokens:h.output}))}/></div>:<Roster t={t} preview={page==='New task'?preview:null} data={data}/>}
+    <section className="rail"><div className="railhead"><Settings2/>Details <button className="right teamBtn" aria-label="Close team" onClick={()=>setDrawer('')}><X/></button></div>
+      {data.team&&<TeamDetails key={project} {...{data,save,busy}} open={id=>go('Workspace',id)}/>}
+      {drawer==='teamopen'&&(err?<p className="alert" role="alert">{err}</p>:saved&&<small className="saved">{saved}</small>)}
+      {page==='Workspace'&&!t&&data.team?<div className="section"><h3>Project usage</h3><Usage rows={data.history.filter(h=>h.mode==='live').map(h=>({...h,outputTokens:h.output}))}/></div>:<Roster t={t} preview={page==='Workspace'?preview:null} data={data}/>}
     </section>
   </div>
 }

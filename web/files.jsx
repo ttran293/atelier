@@ -29,7 +29,7 @@ export function Gallery({files=[],change}){
   </div>:null
 }
 
-export function Attach({files=[],change,children,pending,existing=[]}){
+export function Attach({files=[],change,children,pending,existing=[],tools}){
   const picker=useRef(null),[error,warn]=useState(''),[loading,setLoading]=useState(false)
   async function add(list){
     if(!list.length||loading)return
@@ -56,7 +56,7 @@ export function Attach({files=[],change,children,pending,existing=[]}){
     {children}
     <Gallery files={files} change={change}/>
     <input hidden type="file" ref={picker} multiple accept="image/png,image/jpeg,image/webp,.txt,.md,.csv,.json,.log,.css,.ts,.tsx,.jsx,.js,.html" onChange={e=>{add([...e.target.files]);e.target.value=''}}/>
-    <button disabled={loading} className="link attach" onClick={()=>picker.current.click()}><Paperclip/>{loading?'Reading…':'Attach'} <small>or paste a screenshot</small></button>
+    <div className="wrap attachTools"><button disabled={loading} className="link attach" onClick={()=>picker.current.click()}><Paperclip/>{loading?'Reading…':'Attach'} {!tools&&<small>or paste a screenshot</small>}</button>{tools}</div>
     {!!files.length&&<small>Live agents receive these files. Remove any secrets first.</small>}
     {error&&<p role="alert" className="alert">{error}</p>}
   </div>

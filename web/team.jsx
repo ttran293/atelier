@@ -1,39 +1,24 @@
 import React,{useState,useEffect} from 'react'
-import {Desk} from './desks.jsx'
-import {Plus,Settings2,ChevronDown} from 'lucide-react'
+import {Floor} from './floor.jsx'
+import {usePreference} from './preference.jsx'
+import {taskColumns,workspaceRows} from './floor.mjs'
+import {Columns3,List,ChevronDown,X} from 'lucide-react'
 
-const kind={Manager:'plan',Developer:'execute',Reviewer:'review'}
 const format=n=>n.toLocaleString()
 const taskTitle=h=>h.goal.match(/^.{1,105}?[.!?](?=\s|$)/)?.[0]||(h.goal.length>100?h.goal.slice(0,97).trimEnd()+'…':h.goal)
 const stamp=h=>new Date(h.updated).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
-const labels={'review changes':'Awaiting approval','needs-review':'Changes requested','needs-inspection':'Inspect changes',waiting:'Waiting for you',paused:'Paused',blocked:'Blocked'}
-export function Team({data,save,busy,go,fresh}){
+export function TeamDetails({data,save,busy,open}){
   const {team,history}=data
   const [budget,setBudget]=useState(team.dailyTokens||'')
   const [capacity,setCapacity]=useState({})
-  const [settings,configure]=useState(false)
-  const [more,show]=useState(false)
   useEffect(()=>setBudget(team.dailyTokens||''),[team.dailyTokens])
   const byId=new Map(history.map(h=>[h.id,h]))
-  const running=history.filter(h=>['running','stopping','pausing'].includes(h.status))
-  const attention=history.filter(h=>labels[h.status])
-  const pending=team.queue.map(id=>byId.get(id)).filter(Boolean)
-  const open=id=>go('Conversation',id)
-  const desks=team.roles.filter(r=>more||Object.hasOwn(kind,r.name)||r.tasks.length||pending.some(h=>h.assigned.includes(r.name)))
-  const list=(title,rows)=>rows.length>0&&<section className="worklist">
-    <h3>{title} <small>{rows.length}</small></h3>
-    {rows.map(h=><button className="history" key={h.id} onClick={()=>open(h.id)}>
-      <span title={h.goal}>{taskTitle(h)}</span>
-      <small>{h.status==='queued'?(h.priority==='normal'?'':h.priority+' priority · ')+h.reason:labels[h.status]||h.assigned?.join(' + ')||h.status} · {format(h.tokens)}{h.maxTokens?' of '+format(h.maxTokens):''} tokens · {stamp(h)}</small>
-    </button>)}
-  </section>
-  return <div className="office">
-    <section className="teamFrame">
-    <h1 className="frameTitle">Project team</h1>
-    <div className="wrap officeTools">
-      <button onClick={()=>show(!more)} aria-expanded={more}>{more?'Core roles':'All roles ('+team.roles.length+')'}<ChevronDown/></button>
-      <button aria-expanded={settings} onClick={()=>configure(!settings)}><Settings2/>Team settings</button><button className="primary right" onClick={fresh}><Plus/>New task</button></div>
-    {settings&&<div className="officeLimits">
+  return <div className="section teamDetails">
+    <details><summary>All roles ({team.roles.length})<ChevronDown/></summary><div className="roleList">{team.roles.map(r=><div key={r.name}>
+      <strong>{r.name}</strong><small>{r.tasks.length} of {r.capacity} busy</small>
+      {r.tasks.map(id=><button className="link" key={id} onClick={()=>open(id)}>{byId.get(id)?.goal}</button>)}
+    </div>)}</div></details>
+    <details><summary>Team settings<ChevronDown/></summary><div className="officeLimits">
       <form onSubmit={async e=>{
         e.preventDefault()
         const values=Object.fromEntries(team.roles.map(r=>[r.name,Number(capacity[r.name]??r.capacity)]))
@@ -46,27 +31,85 @@ export function Team({data,save,busy,go,fresh}){
         <p>More slots allow more simultaneous calls. Each task keeps its own context, review and approval.</p>
         <button className="primary" disabled={busy}>Save team settings</button>
       </form>
-    </div>}
-    <div className="stations">
-      <h2 className="frameTitle">Workstations</h2>
-      <div className="officeDesks">
-      {desks.map(r=><div key={r.name} className={r.tasks.length?'occupied':''}>
-        <Desk kind={kind[r.name]} active={r.tasks.length>0}/>
-        <strong>{r.name}</strong>
-        <small>{r.tasks.length===0?'Available':r.tasks.length+' active'} · {r.capacity} {r.capacity===1?'slot':'slots'}</small>
-        {r.tasks.map(id=><button className="link" key={id} onClick={()=>open(id)} title={byId.get(id)?.goal}>{byId.get(id)?.goal}</button>)}
-      </div>)}
+    </div></details>
+  </div>
+}
+
+export function Team({data,go,t,online,composer,children}){
+  const {team,history}=data
+  const running=history.filter(h=>['running','stopping','pausing'].includes(h.status))
+  const {stations,current,completed,stopped}=workspaceRows(team,history)
+  const open=id=>{go('Workspace',t?.id===id?'':id)}
+  const [view,setView]=usePreference('view','board')
+  const board=view==='board'
+  const selected=board&&[...current,...completed].find(h=>h.id===t?.id)
+  const detail=React.useRef(null)
+  useEffect(()=>{
+    if(selected)detail.current?.scrollIntoView({block:'nearest'})
+  },[selected?.id])
+  const review=h=><div className="inlineReview">
+          <small>{stamp(h)} · {t.steps.length} of {t.maxCalls} calls · {format(h.tokens)}{h.maxTokens?' of '+format(h.maxTokens)+' tokens':' tokens · No task limit'}</small>
+          {children}
+        </div>
+  function renderBoard(desk){
+    return <>
+      <div className="taskBoard" aria-label="Task board">
+        {taskColumns({current,completed}).map(({title,tasks})=>
+          <section key={title} className="lane" data-stage={title} aria-label={title}>
+            <h3>{title}<span>{tasks.length}</span></h3>
+            <div className="laneCards">
+              {tasks.map(h=><button key={h.id} className={'jobCard'+(desk?.items.some(item=>item.id===h.id)?' highlighted':'')}
+                title={h.goal} aria-expanded={selected?.id===h.id} onClick={()=>open(h.id)}>
+                <strong>{taskTitle(h)}</strong>
+                <span>{[h.owners.filter(name=>name!=='You').join(' + '),h.label].filter(Boolean).join(' · ')}</span>
+                <small>{h.status==='queued'&&h.reason||stamp(h)}</small>
+              </button>)}
+            </div>
+          </section>)}
+      </div>
+      {selected&&<div className="boardDetail" ref={detail}>
+        <div className="row"><strong>{taskTitle(selected)}</strong>
+          <button aria-label="Close task details" onClick={()=>open(selected.id)}><X/></button></div>
+        {review(selected)}
+      </div>}
+    </>
+  }
+  function rows(tasks,desk){
+    return tasks.map(h=>{
+      const expanded=t?.id===h.id
+      const match=desk?.items.some(item=>item.id===h.id)
+      return <div key={h.id} className={'assignmentRow'+(match?' highlighted':'')}>
+        <button className="assignmentLine" aria-expanded={expanded} onClick={()=>open(h.id)}>
+          <span className="owner">{h.owners.join(' + ')||stamp(h)}</span>
+          <span className="subject" title={h.goal}>{taskTitle(h)}{h.owners.includes('You')&&<small>{stamp(h)}</small>}
+            {h.reason&&h.status==='queued'&&<small>{h.reason}</small>}
+          </span>
+          <span className="taskState">{h.label}</span>
+          <ChevronDown/>
+        </button>
+        {expanded&&review(h)}
+      </div>
+    })
+  }
+  const list=(title,tasks)=>tasks.length>0&&<section className="worklist">
+    <h3>{title} <small>{tasks.length}</small></h3>
+    {rows(tasks)}
+  </section>
+  return <div className={board?'office boardView':'office'}>
+    <Floor online={online} stations={stations} open={open}>
+      {desk=><>
+    <div className="wrap officeTools">
+      <small role="status">{running.length} active · {team.queue.length} queued · {current.length} open</small>
+      <div className="viewSwitch" role="group" aria-label="Task layout">
+        <button aria-pressed={board} onClick={()=>setView('board')}><Columns3/>Board</button>
+        <button aria-pressed={!board} onClick={()=>setView('list')}><List/>List</button>
       </div>
     </div>
-    <div className="wrap teamMeta">
-      <span>Today · {format(team.spent)}{team.dailyTokens?' of '+format(team.dailyTokens)+' tokens':' tokens · No daily limit'}</span>
-      <span role="status">{running.length} active · {pending.length} queued</span>
-    </div>
-    </section>
-    {list('In progress',running)}
-    {list('Queue',pending)}
-    {list('Needs you',attention)}
-    {!running.length&&!pending.length&&!attention.length&&<p>Your team is available. Start a task to assign work.</p>}
-    {list('Recently completed',history.filter(h=>['applied','accepted','answered','planned'].includes(h.status)).slice(0,3))}
+      {board?renderBoard(desk):current.length?<div className="assignments" aria-label="All open tasks">{rows(current,desk)}</div>:<p className="emptyBoard">No open tasks. Give the team an assignment below.</p>}
+      </>}
+    </Floor>
+    {!board&&list('Completed',completed)}
+    {list('Stopped',stopped)}
+    {composer}
   </div>
 }
