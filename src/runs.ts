@@ -68,7 +68,7 @@ export function dashboard(watch:boolean) {
           stage:r.active.join(", ")||r.last,calls:r.calls,tokens:r.tokens,id:r.id}];
       } catch { return []; }
     })).sort((a,b)=>String(b.updated).localeCompare(String(a.updated)));
-    console.log("Agentflow | 15 most recently updated runs | UTC");
+    console.log("Atelier | 15 most recently updated runs | UTC");
     console.table(rows.slice(0,15));
   }
   render();

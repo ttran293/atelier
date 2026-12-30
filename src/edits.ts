@@ -9,7 +9,7 @@ export const editResult=z.object({
 }).strict();
 
 export const editInstructions=[
-  "You are the Developer. Return a structured edit proposal only. Agentflow owns all writes and verification.",
+  "You are the Developer. Return a structured edit proposal only. Atelier owns all writes and verification.",
   "Do not attempt to write, invoke apply_patch, start services or run tests. A read-only environment is expected.",
   "Use relative paths with forward slashes. Each before must be an exact unique substring of the supplied current source, including indentation. Include enough adjacent text to disambiguate.",
   "Give only changed fragments, without markdown. Edits apply in order. Use empty before only to create a new file. Never create secrets, binary files or links.",

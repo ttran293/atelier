@@ -5,7 +5,7 @@ import {Team} from './team.jsx'
 import {Floor} from './floor.jsx'
 import {Decision} from './decision.jsx'
 import {createRoot} from 'react-dom/client'
-import {Workflow,Layers,Plus,SquarePen,History,Users,BookOpen,GitBranch,ChartNoAxesCombined,ChevronDown,ChevronRight,ArrowUp,ArrowRight,Menu,X,Settings2,Pause,Play,Square,Check,RotateCcw,Folder,ChevronsUpDown,MessageSquare,ShieldCheck,Trash2,Pencil,Clock3,Radio,FileDiff,SlidersHorizontal,Brain,AtSign,Copy,Save,Paperclip} from 'lucide-react'
+import {Workflow,DraftingCompass,Plus,SquarePen,History,Users,BookOpen,GitBranch,ChartNoAxesCombined,ChevronDown,ChevronRight,ArrowUp,ArrowRight,Menu,X,Settings2,Pause,Play,Square,Check,RotateCcw,Folder,ChevronsUpDown,MessageSquare,ShieldCheck,Trash2,Pencil,Clock3,Radio,FileDiff,SlidersHorizontal,Brain,AtSign,Copy,Save,Paperclip} from 'lucide-react'
 
 const fmt=n=>n==null?'—':n.toLocaleString()
 const stamp=s=>new Date(s).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
@@ -157,7 +157,7 @@ function Task({t,online,act,busy,follow,remember,agents,parent}){
   return <>
     <h1>{title}</h1>
     {(title!==goal||!!t.attachments?.length)&&<details className="original"><summary><Paperclip/>Full request{t.attachments?.length?" · "+t.attachments.length+" attached":""} <ChevronDown/></summary><Gallery files={t.attachments}/><Message>{goal}</Message></details>}
-    <div className="row taskmeta">{!decision&&<Tag status={t.status}/>}<small>{t.options.mode==='demo'?'Archived demo · ':''}{t.steps.length} of {t.maxCalls} calls · <span title="Reported usage. Agentflow checks the threshold before each stage. A running stage can exceed it.">{fmt(t.steps.reduce((n,s)=>n+(s.tokens??0),0))}{t.maxTokens?' of '+fmt(t.maxTokens)+' tokens':' tokens · No task token limit'}</span></small>
+    <div className="row taskmeta">{!decision&&<Tag status={t.status}/>}<small>{t.options.mode==='demo'?'Archived demo · ':''}{t.steps.length} of {t.maxCalls} calls · <span title="Reported usage. Atelier checks the threshold before each stage. A running stage can exceed it.">{fmt(t.steps.reduce((n,s)=>n+(s.tokens??0),0))}{t.maxTokens?' of '+fmt(t.maxTokens)+' tokens':' tokens · No task token limit'}</span></small>
     {active&&<button className="right" disabled={busy||t.status!=='running'} onClick={()=>act({action:'pause'})}><Pause/>Pause after stage</button>}
     {open(t)&&!decision&&<button className="danger" disabled={busy} onClick={()=>act({action:'stop'})}><Square/>Stop</button>}</div>
     {t.options.parent&&<button className="link parent" onClick={parent}>← Return to original task</button>}
@@ -292,7 +292,7 @@ function App(){
     }catch(e){error(e.message);return false}
     finally{setBusy(false)}
   }
-  if(!data)return <div className="loading">{err?<>{err} <a href="/">Open workspace</a></>:'Opening Agentflow…'}</div>
+  if(!data)return <div className="loading">{err?<>{err} <a href="/">Open workspace</a></>:'Opening Atelier…'}</div>
   const current=data.projects.find(p=>p.id===project),t=data.task?.id===id?data.task:null
   const follow=resume=>{
     setDraft({...t.options,dependsOn:undefined,priority:'normal',mode:'live',attachments:t.attachments||[],checks:[],goal:resume?t.options.goal:'',parent:t.options.mode==='live'?t.id:undefined,plan:resume?t.plan:undefined,strategy:resume?'team':'auto',write:false})
@@ -303,13 +303,13 @@ function App(){
   return <div className={'shell '+drawer}>
     {drawer&&<button className="scrim" aria-label="Close sidebar" onClick={()=>setDrawer('')}/>}
     <aside>
-      <div className="brand"><span><Layers/></span>Agentflow</div>
+      <div className="brand"><span><DraftingCompass/></span>Atelier</div>
       <button className="project" onClick={()=>setDrawer(drawer==='picker'?'':'picker')}><Folder/><span>{current?.name}</span><ChevronsUpDown className="right"/></button>
       <button className="new" onClick={fresh}><SquarePen/>New task</button>
       <div className="nav">{Object.entries(pages).map(([name,Icon])=><button key={name} className={page===name?'picked':''} onClick={()=>go(name)}><Icon/>{name}</button>)}</div>
       <div className="eyebrow">Recent tasks</div>
       <div className="recent">{history(data.history.slice(0,12))}{!data.history.length&&<small>New conversations appear here.</small>}</div>
-      <div className="bottom">Agentflow <small className="right">v1.0</small></div>
+      <div className="bottom">Atelier <small className="right">v1.0</small></div>
     </aside>
     {drawer==='picker'&&<div className="picker"><div className="row"><h2>Projects</h2><button className="right" onClick={()=>setDrawer('')}><X/></button></div>
       {data.projects.map(p=><button key={p.id} className="history" onClick={()=>p.id===project?setDrawer(''):switchProject(p.id)}><span>{p.name} · {p.active} active</span><small>{p.path}</small></button>)}

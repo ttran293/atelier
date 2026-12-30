@@ -1,4 +1,4 @@
-# Agentflow 1.0
+# Atelier 1.0
 
 Run reusable planning, execution and review workflows with your Codex ChatGPT login. Both code and brief use the Codex SDK. No Agents SDK or API key is required.
 
@@ -24,7 +24,7 @@ Replace the example path with a trusted Git checkout. No initialization is requi
 
 ## Dashboard
 
-Run `& $flow dashboard --web` from a trusted Git project and open [Agentflow](http://127.0.0.1:4317). Alternatively, use `npm.cmd run dashboard` from the built framework repository. Run one dashboard process at a time. The project picker adds other trusted Git directories by absolute path. Each keeps its own SQLite database, team and memory. The dashboard listens on loopback and trusts local users of the machine. Do not expose it through a public proxy.
+Run `& $flow dashboard --web` from a trusted Git project and open [Atelier](http://127.0.0.1:4317). Alternatively, use `npm.cmd run dashboard` from the built framework repository. Run one dashboard process at a time. The project picker adds other trusted Git directories by absolute path. Each keeps its own SQLite database, team and memory. The dashboard listens on loopback and trusts local users of the machine. Do not expose it through a public proxy.
 
 1. New dashboard tasks use live Codex. Type a question, try `@QA check the error handling`, or describe an implementation task. The route preview uses local rules and costs no model calls. Check the selected workflow, permissions, planned calls and instructions before starting.
 2. Choose **Auto-select team**, **Quick question**, **Plan only** or **Full team**. Economy favors single answers for non-edit requests. Balanced uses wording to select a single answer, an investigation with independent review, or a planned team. Thorough adds architecture and QA specialists where available. Explicit strategies take precedence. Use Options to override specialists and limits.
@@ -43,9 +43,9 @@ The dashboard accepts concurrent tasks. Only the designated execution stage can 
 
 ### Editing and context
 
-Live dashboard edits on Windows, and explicitly scoped edits on any platform, use structured proposals. The Developer reads the clone and returns a list of exact replacements. Agentflow validates the paths, scope and unique matches before writing to the temporary clone. Proposals can create or update regular UTF-8 files. They cannot delete files, write hidden paths, follow links or modify binary files. Other unscoped dashboard edits and the separate CLI still use the normal workspace sandbox. The reviewer receives a separate reconstruction of the proposed patch. Final application always requires your dashboard approval.
+Live dashboard edits on Windows, and explicitly scoped edits on any platform, use structured proposals. The Developer reads the clone and returns a list of exact replacements. Atelier validates the paths, scope and unique matches before writing to the temporary clone. Proposals can create or update regular UTF-8 files. They cannot delete files, write hidden paths, follow links or modify binary files. Other unscoped dashboard edits and the separate CLI still use the normal workspace sandbox. The reviewer receives a separate reconstruction of the proposed patch. Final application always requires your dashboard approval.
 
-For small tasks, choose specific source files in Allowed files or folders. Agentflow can include up to six scoped source files within a combined 48 KB budget, a short current diff, and project instructions and the installed Next.js CSS guide for scoped CSS execution and review. Directory scopes and larger files still need repository inspection. Reports show command counts and the editing method. Open Details for the input, cached input and output breakdown. Total tokens include cached input once. These counts do not measure cost or remaining subscription quota.
+For small tasks, choose specific source files in Allowed files or folders. Atelier can include up to six scoped source files within a combined 48 KB budget, a short current diff, and project instructions and the installed Next.js CSS guide for scoped CSS execution and review. Directory scopes and larger files still need repository inspection. Reports show command counts and the editing method. Open Details for the input, cached input and output breakdown. Total tokens include cached input once. These counts do not measure cost or remaining subscription quota.
 
 ### Re-review and approval
 
@@ -63,7 +63,7 @@ Memory stores user-approved notes. Link a note to a file under 2 MB to detect co
 
 Usage separates uncached input, cached input and output as reported by the SDK. It excludes unreported or interrupted work. CLI totals are listed separately. Call limits reserve enough calls for the planned review. Token thresholds apply between stages and cannot stop a running call or measure remaining subscription credits.
 
-Agentflow stores dashboard tasks, notes, files, verification logs, workflow overrides and terminal runs under ~/.agentflow-local/projects/<path hash>/ by default. Set AGENTFLOW_HOME to use another private directory. This data is unencrypted. Each canonical checkout path has its own history. Moving a checkout changes that key. SQLite may emit an experimental warning.
+Atelier stores dashboard tasks, notes, files, verification logs, workflow overrides and terminal runs under ~/.agentflow-local/projects/<path hash>/ by default. Set AGENTFLOW_HOME to use another private directory. This data is unencrypted. Each canonical checkout path has its own history. Moving a checkout changes that key. SQLite may emit an experimental warning.
 
 On first open, existing .agentflow/state/agentflow.db records are copied into local storage. Keep the original files as backups. Older terminal runs remain readable in place. The dashboard reads a project workflows.json until a local override is saved. Only the optional CLI init command creates that project configuration.
 
@@ -71,7 +71,7 @@ On first open, existing .agentflow/state/agentflow.db records are copied into lo
 
 Paste, drop or attach up to six PNG, JPEG, WebP or UTF-8 text files when creating tasks or requesting another review or revision. Limits are 4 MB per file, 32 KB for text and 8 MB total. Captions travel with the task. Live agents receive the images as local image inputs and text files as prompt context. Remove sensitive content before attaching.
 
-For live editing, choose any allowed paths relative to the repository root, separated by commas. Leave empty to allow the whole project. A file or directory matches exactly or by directory prefix. Agentflow checks both sides of renames and discards out-of-scope patches. This restricts accepted Git edits, not what agents can read or processes can do.
+For live editing, choose any allowed paths relative to the repository root, separated by commas. Leave empty to allow the whole project. A file or directory matches exactly or by directory prefix. Atelier checks both sides of renames and discards out-of-scope patches. This restricts accepted Git edits, not what agents can read or processes can do.
 
 Each nonempty developer patch is reconstructed in a disposable checkout for git diff --cached --check. Select available npm test, lint, typecheck or build scripts for additional verification. Only enable scripts you trust. These run as your OS account outside the model sandbox and can have external side effects. The verifier copies installed node_modules if present, disables npm downloads, requires an unchanged package.json and times out each script after three minutes. A large dependency tree can take time and disk space. Logs retain the last 6,000 characters per command. Agents receive a shorter excerpt. No screenshot comparison or browser test is implied by lint passing.
 
@@ -79,7 +79,7 @@ Failed checks prevent approval. In automatic mode they feed back to the develope
 
 ## Usage and login
 
-Status checks the bundled Codex CLI login locally. It does not check available credits. If needed, use codex login and choose ChatGPT. A CODEX_API_KEY override blocks live runs. Remove it for just this PowerShell session with Remove-Item Env:CODEX_API_KEY if appropriate. OPENAI_API_KEY is filtered out of child processes. Agentflow requires ChatGPT login before each stage and sets forced_login_method to chatgpt and model_provider to openai. It does not change global Codex settings.
+Status checks the bundled Codex CLI login locally. It does not check available credits. If needed, use codex login and choose ChatGPT. A CODEX_API_KEY override blocks live runs. Remove it for just this PowerShell session with Remove-Item Env:CODEX_API_KEY if appropriate. OPENAI_API_KEY is filtered out of child processes. Atelier requires ChatGPT login before each stage and sets forced_login_method to chatgpt and model_provider to openai. It does not change global Codex settings.
 
 Demo runs use local canned responses. Live runs consume Codex usage under your account settings, which may include additional credits. Each stage starts a fresh thread. A default run has three stages and one rejected review can add two more. Stage and token budgets are optional. There is no currency or subscription credit cap. Provider errors stop the workflow without API fallback. Review revisions are separate from any internal Codex retries.
 
@@ -111,7 +111,7 @@ Resume reads the saved goal and plan, skips planning, and uses the current workf
 
 With --interactive, the terminal displays the stage inputs and waits for y before each execution, review, or auxiliary group, including revisions. Planning after auxiliary reports also requires approval. In isolated mode a final prompt shows the clone path for inspecting changes before applying them. Declining stops the run. Direct writes already made stay in place. These prompts control stages, not individual tool calls.
 
-With --isolated, a live write run requires a clean Git repository root with a commit. Keep .agentflow/ private. A local temporary clone starts at HEAD without untracked files, ignored dependencies, local environment files, or initialized submodules. Choose direct mode when tests require these files. On acceptance Agentflow checks the original checkout again and applies an unstaged Git patch including new non-ignored files. It discards the clone on rejection, cancellation at a prompt, or ordinary failure. External side effects cannot be undone. Forced termination can leave a temporary directory behind. Isolation only applies to workspace-write workflows and does not provide a security boundary.
+With --isolated, a live write run requires a clean Git repository root with a commit. Keep .agentflow/ private. A local temporary clone starts at HEAD without untracked files, ignored dependencies, local environment files, or initialized submodules. Choose direct mode when tests require these files. On acceptance Atelier checks the original checkout again and applies an unstaged Git patch including new non-ignored files. It discards the clone on rejection, cancellation at a prompt, or ordinary failure. External side effects cannot be undone. Forced termination can leave a temporary directory behind. Isolation only applies to workspace-write workflows and does not provide a security boundary.
 
 ## Monitor progress
 

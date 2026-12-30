@@ -43,7 +43,7 @@ async function main() {
     const {serve} = await import("./server.js");
     const server = serve();
     server.once("error",()=>{ console.error("Dashboard port 4317 unavailable."); process.exitCode=1; });
-    return server.listen(4317,"127.0.0.1",()=>console.log("Agentflow http://127.0.0.1:4317"));
+    return server.listen(4317,"127.0.0.1",()=>console.log("Atelier http://127.0.0.1:4317"));
   }
   if (cmd === "dashboard") return dashboard(!!v.watch);
   if (cmd === "status") {
@@ -104,6 +104,6 @@ function loadConfig() {
 main().catch(error => {
   if (error instanceof PublicError) console.error(error.message);
   else if (error?.code === "EEXIST") console.error("Configuration already exists.");
-  else console.error("Agentflow failed. Check arguments, login status and Codex usage. Raw diagnostics suppressed for privacy.");
+  else console.error("Atelier failed. Check arguments, login status and Codex usage. Raw diagnostics suppressed for privacy.");
   process.exitCode = 1;
 });
