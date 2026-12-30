@@ -13,7 +13,7 @@ export const defaults:Specialist[]=[
 import {attachments} from "./attachments.js";
 import {priority} from "./team.js";
 export const start=z.object({
-  priority:priority.optional(),dependsOn:z.uuid().optional(),
+  model:z.string().trim().min(1).max(120).optional(),priority:priority.optional(),dependsOn:z.uuid().optional(),
   attachments:attachments.optional(),autopilot:z.boolean().optional(),
   scope:z.array(z.string().trim().min(1).max(300)).max(50).optional(),
   checks:z.array(z.enum(["test","lint","build","typecheck"])).max(4).optional(),
@@ -31,8 +31,9 @@ export function route(f:Workflow,o:Settings,agents:Specialist[]) {
   const check=/\b(review|audit|debug|investigate|verify|check|test)\b/i.test(o.goal);
   const edit=/\b(implement|build|fix|modify|update|change|remove|add|create|refactor|write|patch)\b/i.test(o.goal);
   const mention=o.goal.match(/^@([\w-]+)\b/)?.[1];
-  const target=agents.find(a=>a.name.toLowerCase()===mention?.toLowerCase());
-  const kind=o.strategy!=="auto"?o.strategy:target?"ask":o.profile==="thorough"?(edit?"team":"audit"):
+  const core=[{...f.plan,name:"Manager"},{...f.review,name:"Reviewer"},{...f.execute,name:"Developer"},{...f.execute,name:"Assistant"}];
+  const target=[...agents,...core].find(a=>a.name.toLowerCase()===mention?.toLowerCase());
+  const kind=o.strategy!=="auto"?o.strategy:target?.name==="Developer"?"team":target?"ask":o.profile==="thorough"?(edit?"team":"audit"):
     (question || (o.profile==="economy" && !edit))?"ask":check&&!edit?"audit":"team";
   const write=kind==="team" && f.access==="workspace-write";
   const batch=(key:"plan"|"execute"|"review",name:string):Batch=>[{...f[key],stage:key,name}];
@@ -56,6 +57,7 @@ export function route(f:Workflow,o:Settings,agents:Specialist[]) {
   const queue:Batch[]=kind==="ask"?[[{...readOnly,...target,stage:"auxiliary",name:target?.name??"Assistant",
     instructions:readOnly.instructions+(target?"\n"+target.instructions:"")}]]:
     kind==="plan"?planning:[...(o.plan||kind==="audit"?[]:planning),...work];
+  if(o.model)for(const batch of [...queue,...work])for(const member of batch)member.model=o.model;
   const calls=queue.reduce((n,b)=>n+b.length,0);
   const maxCalls=Math.min(o.calls,f.maxCalls??Infinity);
   const maxTokens=Math.min(o.tokens??Infinity,f.maxTokens??Infinity);

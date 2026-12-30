@@ -333,3 +333,16 @@ test('queued work can be paused and cancelled independently',async t=>{
   act(m,m.detail(next),'stop');
   assert.deepEqual(m.team().queue,[]);
 });
+
+test('workspace mentions and model selection preserve review boundaries',()=>{
+  const pick=goal=>route(code,{...opts,strategy:'auto',goal,model:'test-model'},defaults)
+  const review=pick('@Reviewer inspect this')
+  assert.equal(review.queue[0][0].name,'Reviewer')
+  assert.equal(review.write,false)
+  assert.equal(review.calls,1)
+  const edit=pick('@Developer update the form')
+  assert.equal(edit.write,true)
+  assert.equal(edit.queue.at(-1)[0].stage,'review')
+  assert.ok(edit.queue.flat().every(m=>m.model==='test-model'))
+  assert.equal(code.review.model,undefined)
+})
