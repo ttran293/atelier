@@ -19,8 +19,8 @@ function verifyBase(root:string,original:string) {
 }
 export function verify(root:string,original:string) {
   verifyBase(root,original);
-  if (git(root,["status","--porcelain","--untracked-files=all","--",".",":(exclude).agentflow"]).length)
-    throw new PublicError("Isolation requires a clean, unchanged Git repository root.");
+  const changes=git(root,["status","--porcelain","--untracked-files=all","--",".",":(exclude).agentflow"]).toString();
+  if(changes)throw new PublicError("Isolation requires a clean, unchanged Git repository root. Commit or stash local changes first. "+changes.split("\n").slice(0,3).join(" ").trim());
 }
 export function alreadyPresent(root:string,original:string,patch:Buffer) {
   const current=head(root);
@@ -37,6 +37,26 @@ export function apply(root:string,original:string,patch:Buffer) {
   if(!patch.length) return;
   git(root,["apply","--check","-"],patch);
   git(root,["apply","-"],patch);
+}
+
+export function applyAndCommit(root:string,original:string,patch:Buffer,message:string){
+  verify(root,original);
+  if(!patch.length||git(root,["diff","--cached","--name-only",original]).length)
+    throw new PublicError("Commit requires a reviewed patch and an empty staging area.");
+  git(root,["symbolic-ref","--quiet","HEAD"]);
+  git(root,["var","GIT_AUTHOR_IDENT"]);
+  git(root,["var","GIT_COMMITTER_IDENT"]);
+  git(root,["apply","--index","--check","-"],patch);
+  git(root,["apply","--index","-"],patch);
+  try{
+    verifyBase(root,original);
+    const staged=git(root,["diff","--cached","--binary","--no-ext-diff","--no-textconv",original]);
+    if(!staged.equals(patch))throw new PublicError("Staged patch changed.");
+    git(root,["commit","-m",message]);
+    return head(root);
+  }catch{
+    throw new PublicError("Patch applied but commit could not be confirmed. Inspect Git status and staged changes before continuing.");
+  }
 }
 
 // Recreate a working directory from the approved base and the last complete stage.

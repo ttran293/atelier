@@ -238,3 +238,42 @@ test('overlapping edits wait through review, independent paths can run',async t=
   m.act({id:a,revision:m.detail(a).revision,action:'stop'});
   assert.equal((await finish(m,b)).status,'review changes');
 });
+
+for(const legacy of [false,true])test('Manager to local commit, prior answer = '+legacy,async t=>{
+  const root=repo(t),store=new Store(root),seen=[]
+  t.after(()=>store.db.close())
+  const git=(...args)=>execFileSync('git',args,{cwd:root,windowsHide:true}).toString().trim()
+  git('config','user.name','Test')
+  git('config','user.email','test@example.org')
+  const m=new Manager(store,()=>{},async req=>{
+    seen.push(req.name)
+    if(req.write){
+      assert.equal(JSON.parse(req.input).plan,'Plan for developer')
+      assert.equal(req.images.length,1)
+      writeFileSync(join(req.directory,'file.txt'),'new\n')
+    }
+    return req.stage==='review'?verdict(true):'Plan for developer'
+  })
+  const id=m.start({...options,goal:'@Manager the back button skips a page',strategy:legacy?'ask':'auto',write:!legacy,attachments:[image]})
+  if(legacy){
+    const answer=await finish(m,id)
+    assert.equal(answer.status,'answered')
+    assert.ok(answer.canHandoff)
+    m.act({id,revision:answer.revision,action:'handoff'})
+  }
+  const ready=await finish(m,id)
+  assert.deepEqual(seen,['Manager','Developer','Reviewer'])
+  assert.equal(ready.status,'review changes',ready.error)
+  assert.equal(git('status','--porcelain'),'')
+  const approve=()=>m.act({action:'approve',id,revision:m.detail(id).revision,commitMessage:'Update navigation'})
+  writeFileSync(join(root,'other.txt'),'other')
+  git('add','other.txt')
+  assert.throws(approve)
+  git('restore','--staged','other.txt')
+  rmSync(join(root,'other.txt'))
+  approve()
+  assert.equal(m.detail(id).approval.commit,git('rev-parse','HEAD'))
+  assert.equal(git('log','-1','--format=%s'),'Update navigation')
+  assert.equal(git('diff','--name-only','HEAD~','HEAD'),'file.txt')
+  assert.equal(git('status','--porcelain'),'')
+})

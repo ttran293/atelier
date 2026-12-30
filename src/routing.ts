@@ -33,7 +33,7 @@ export function route(f:Workflow,o:Settings,agents:Specialist[]) {
   const mention=o.goal.match(/^@([\w-]+)\b/)?.[1];
   const core=[{...f.plan,name:"Manager"},{...f.review,name:"Reviewer"},{...f.execute,name:"Developer"},{...f.execute,name:"Assistant"}];
   const target=[...agents,...core].find(a=>a.name.toLowerCase()===mention?.toLowerCase());
-  const kind=o.strategy!=="auto"?o.strategy:target?.name==="Developer"?"team":target?"ask":o.profile==="thorough"?(edit?"team":"audit"):
+  const kind=o.strategy!=="auto"?o.strategy:(target?.name==="Developer"||target?.name==="Manager")?"team":target?"ask":o.profile==="thorough"?(edit?"team":"audit"):
     (question || (o.profile==="economy" && !edit))?"ask":check&&!edit?"audit":"team";
   const write=kind==="team" && f.access==="workspace-write";
   const batch=(key:"plan"|"execute"|"review",name:string):Batch=>[{...f[key],stage:key,name}];

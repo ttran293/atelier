@@ -3,7 +3,7 @@ import {join} from "node:path";
 import {randomUUID} from "node:crypto";
 import {z} from "zod";
 import {PublicError,reviewResult,type Provider,type Workflow} from "./core.js";
-import {alreadyPresent,apply,head,snapshot,verify} from "./isolation.js";
+import {alreadyPresent,apply,applyAndCommit,head,snapshot,verify} from "./isolation.js";
 import {demo,live} from "./providers.js";
 import {checkBudget,route,type Settings,type Batch,type Member} from "./routing.js";
 import {applyEdits,scopedContext} from "./edits.js";
@@ -22,10 +22,11 @@ type Task={
   queue:Batch[];work:Batch[];steps:Step[];messages:Message[];base:string;patch:string;
   plan:string;feedback:string;attempt:number;maxCalls:number;maxTokens?:number;
   context:string;error?:string;memory:{text:string;source:string}[];write:boolean;paused:boolean;
-  approval?:{time:string;override:boolean;alreadyPresent:boolean;note?:string};
+  approval?:{commit?:string;time:string;override:boolean;alreadyPresent:boolean;note?:string};
 };
 export const command=z.object({
-  id:z.uuid(),revision:z.number().int(),priority:priority.optional(),action:z.enum(["priority","continue","pause","stop","revise","apply","message","retry","limit","consult","rereview","prepare","approve"]),
+  id:z.uuid(),revision:z.number().int(),priority:priority.optional(),action:z.enum(["priority","continue","pause","stop","revise","apply","message","retry","limit","consult","rereview","prepare","approve","handoff"]),
+  commitMessage:z.string().trim().min(1).max(200).regex(/^[^\r\n\0]+$/).optional(),
   attachments:attachments.optional(),override:z.boolean().optional(),alreadyPresent:z.boolean().optional(),
   text:z.string().trim().max(64000).optional(),to:z.string().optional(),calls:z.number().int().positive().max(100).optional(),
   tokens:z.number().int().positive().optional()
@@ -81,7 +82,11 @@ export class Manager {
       try{present=alreadyPresent(this.store.root,t.base,Buffer.from(t.patch,"base64"));}catch{/* Recheck before approval. */}
     }
     const canPrepare=t.status==="needs-review"&&t.write&&!t.patch&&!!this.proposed(t);
-    return {...visible(t),canPrepare,attachments:this.files(t),alreadyPresent:present,callCap:t.flow.maxCalls??100};
+    return {...visible(t),canHandoff:this.canHandoff(t),canPrepare,attachments:this.files(t),alreadyPresent:present,callCap:t.flow.maxCalls??100};
+  }
+  private canHandoff(t:Task){
+    return t.status==="answered"&&t.kind==="ask"&&t.options.mode==="live"&&t.flow.access==="workspace-write"&&
+      t.steps.at(-1)?.name==="Manager"&&!!t.steps.at(-1)?.output;
   }
   private proposed(t:Task){
     return proposal(t.options.scope,t.steps.filter(s=>s.stage==="execute"&&s.status==="done").at(-1)?.output??"");
@@ -155,6 +160,15 @@ export class Manager {
       if(t.status==="queued")this.pending.set(t.id,t);
       this.dispatch();return;
     }
+    if(c.action==="handoff"&&!active&&this.canHandoff(t)){
+      // Continue an earlier one-call answer without re-running the Manager.
+      const base=head(this.store.root);
+      verify(this.store.root,base);
+      t.plan=t.steps.at(-1)!.output!;
+      t.options={...t.options,strategy:"team",write:true,autopilot:true};
+      t.kind="team";t.write=true;t.base=base;t.queue=structuredClone(t.work);
+      this.run(t);return;
+    }
     if(c.action==="message"){
       if(!c.text||!c.to||!(active||open.includes(t.status)))throw new PublicError("Choose a pending agent or the team.");
       const upcoming=t.queue.slice(active?1:0).flat();
@@ -200,12 +214,17 @@ export class Manager {
       const patch=Buffer.from(t.patch,"base64");
       const present=t.write&&alreadyPresent(this.store.root,t.base,patch);
       if(present!==!!c.alreadyPresent)throw new PublicError("Checkout changed. Refresh the task before approving.");
+      if(c.commitMessage&&(!t.write||present||c.action!=="approve"))throw new PublicError("Only a new approved patch can be committed.");
+      let commit:string|undefined;
       if(t.write&&!present){
         t.status="applying";this.save(t);
-        try{apply(this.store.root,t.base,patch);}
+        try{
+          if(c.commitMessage)commit=applyAndCommit(this.store.root,t.base,patch,c.commitMessage);
+          else apply(this.store.root,t.base,patch);
+        }
         catch(e){t.status=prior;this.save(t);throw e;}
       }
-      t.approval={time:now(),override,alreadyPresent:present,note:c.text};
+      t.approval={commit,time:now(),override,alreadyPresent:present,note:c.text};
       t.status=t.write?"applied":"accepted";t.error=undefined;
     }else if(c.action==="revise"&&c.text&&t.steps.some(s=>s.stage==="execute")&&t.attempt<t.flow.maxRevisions){
       checkBudget(t.steps.length,usage(t),t.work,t.maxCalls,t.maxTokens);
