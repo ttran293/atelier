@@ -1,8 +1,9 @@
 import React,{useState,useEffect} from 'react'
+import {createPortal} from 'react-dom'
 import {Floor} from './floor.jsx'
 import {usePreference} from './preference.jsx'
 import {taskColumns,workspaceRows} from './floor.mjs'
-import {Columns3,List,ChevronDown,X} from 'lucide-react'
+import {Columns3,List,ChevronDown,ChevronRight,X} from 'lucide-react'
 
 const format=n=>n.toLocaleString()
 const taskTitle=h=>h.goal.match(/^.{1,105}?[.!?](?=\s|$)/)?.[0]||(h.goal.length>100?h.goal.slice(0,97).trimEnd()+'…':h.goal)
@@ -35,22 +36,37 @@ export function TeamDetails({data,save,busy,open}){
   </div>
 }
 
+function TaskDrawer({row,t,close,children}){
+  const dialog=React.useRef(null)
+  React.useLayoutEffect(()=>{
+    const node=dialog.current
+    node.showModal()
+    return ()=>node.close()
+  },[])
+  return createPortal(
+    <dialog ref={dialog} className="taskDrawer" aria-labelledby="taskTitle"
+      onCancel={e=>{e.preventDefault();close()}}
+      onClick={e=>{if(e.target===dialog.current&&e.clientX<dialog.current.getBoundingClientRect().left)close()}}>
+      <div className="drawerBar">
+        <strong>{row.label}</strong>
+        <button className="right" aria-label="Close task details" title="Close (Esc)" onClick={close}><X/></button>
+      </div>
+      <div className="drawerBody" tabIndex={0} role="region" aria-label="Task details">
+        <h2 id="taskTitle">{taskTitle({...row,goal:t.options.goal})}</h2>
+        <small>{stamp(row)} · {t.steps.length} of {t.maxCalls} calls · {format(row.tokens)}{row.maxTokens?' of '+format(row.maxTokens)+' tokens':' tokens · No task limit'}</small>
+        {children}
+      </div>
+    </dialog>,document.body)
+}
+
 export function Team({data,go,t,online,composer,children}){
   const {team,history}=data
   const running=history.filter(h=>['running','stopping','pausing'].includes(h.status))
   const {stations,current,completed,stopped}=workspaceRows(team,history)
-  const open=id=>{go('Workspace',t?.id===id?'':id)}
+  const open=id=>go('Workspace',id)
   const [view,setView]=usePreference('view','board')
   const board=view==='board'
-  const selected=board&&[...current,...completed].find(h=>h.id===t?.id)
-  const detail=React.useRef(null)
-  useEffect(()=>{
-    if(selected)detail.current?.scrollIntoView({block:'nearest'})
-  },[selected?.id])
-  const review=h=><div className="inlineReview">
-          <small>{stamp(h)} · {t.steps.length} of {t.maxCalls} calls · {format(h.tokens)}{h.maxTokens?' of '+format(h.maxTokens)+' tokens':' tokens · No task limit'}</small>
-          {children}
-        </div>
+  const selected=t&&[...current,...completed,...stopped].find(h=>h.id===t.id)
   function renderBoard(desk){
     return <>
       <div className="taskBoard" aria-label="Task board">
@@ -59,7 +75,7 @@ export function Team({data,go,t,online,composer,children}){
             <h3>{title}<span>{tasks.length}</span></h3>
             <div className="laneCards">
               {tasks.map(h=><button key={h.id} className={'jobCard'+(desk?.items.some(item=>item.id===h.id)?' highlighted':'')}
-                title={h.goal} aria-expanded={selected?.id===h.id} onClick={()=>open(h.id)}>
+                title={h.goal} aria-haspopup="dialog" aria-expanded={selected?.id===h.id} onClick={()=>open(h.id)}>
                 <strong>{taskTitle(h)}</strong>
                 <span>{[h.owners.filter(name=>name!=='You').join(' + '),h.label].filter(Boolean).join(' · ')}</span>
                 <small>{h.status==='queued'&&h.reason||stamp(h)}</small>
@@ -67,11 +83,6 @@ export function Team({data,go,t,online,composer,children}){
             </div>
           </section>)}
       </div>
-      {selected&&<div className="boardDetail" ref={detail}>
-        <div className="row"><strong>{taskTitle(selected)}</strong>
-          <button aria-label="Close task details" onClick={()=>open(selected.id)}><X/></button></div>
-        {review(selected)}
-      </div>}
     </>
   }
   function rows(tasks,desk){
@@ -79,15 +90,14 @@ export function Team({data,go,t,online,composer,children}){
       const expanded=t?.id===h.id
       const match=desk?.items.some(item=>item.id===h.id)
       return <div key={h.id} className={'assignmentRow'+(match?' highlighted':'')}>
-        <button className="assignmentLine" aria-expanded={expanded} onClick={()=>open(h.id)}>
+        <button className="assignmentLine" aria-haspopup="dialog" aria-expanded={expanded} onClick={()=>open(h.id)}>
           <span className="owner">{h.owners.join(' + ')||stamp(h)}</span>
           <span className="subject" title={h.goal}>{taskTitle(h)}{h.owners.includes('You')&&<small>{stamp(h)}</small>}
             {h.reason&&h.status==='queued'&&<small>{h.reason}</small>}
           </span>
           <span className="taskState">{h.label}</span>
-          <ChevronDown/>
+          <ChevronRight/>
         </button>
-        {expanded&&review(h)}
       </div>
     })
   }
@@ -111,5 +121,6 @@ export function Team({data,go,t,online,composer,children}){
     {!board&&list('Completed',completed)}
     {list('Stopped',stopped)}
     {composer}
+    {selected&&<TaskDrawer key={t.id} row={selected} t={t} close={()=>go('Workspace')}>{children}</TaskDrawer>}
   </div>
 }
