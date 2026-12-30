@@ -245,6 +245,7 @@ export class Manager {
     }
     for(const row of rows)if(row.status==="queued"||this.active.has(row.id))for(const name of row.assigned??[])names.add(name);
     return {dailyTokens:this.settings.dailyTokens,spent:this.today(rows),
+      checking:[...this.active.values()].filter(({task})=>task.checking).map(({task})=>task.id),
       roles:[...names].map(name=>({name,capacity:slots(this.settings,name),
         tasks:[...this.active.values()].filter(({task})=>task.queue[0]?.some(a=>a.name===name)).map(({task})=>task.id)})),
       queue:this.ordered().map(t=>t.id)};

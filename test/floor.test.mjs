@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {floor} from '../web/floor.mjs'
+import {floor,teamFloor,workspaceRows,taskColumns} from '../web/floor.mjs'
 
 const step=(name,stage,time,status='done')=>({name,stage,time,status})
 const plan=step('Manager','plan','01')
@@ -40,4 +40,38 @@ test('blocked stages keep their error when retry is available',()=>{
   assert.equal(map.stations[1].state,'issue')
   assert.deepEqual(current(map),[])
   assert.deepEqual(names(floor({steps:[plan],status:'stopped'})),['Manager'])
+})
+
+test('workspace groups assignments, verification and human decisions',()=>{
+  const team={roles:[{name:'Developer',capacity:2,tasks:['a','b']},{name:'QA',capacity:1,tasks:['c']}],checking:['b']}
+  const history=['a','b','c'].map(id=>({id,status:'running'}))
+  history.push({id:'d',status:'review changes'},{id:'e',status:'applied'},{id:'f',status:'queued',assigned:['Developer']})
+  const map=teamFloor(team,history)
+  const tasks=name=>map.find(s=>s.name===name).items.map(h=>h.id)
+  assert.deepEqual(tasks('Developer'),['a','f'])
+  assert.deepEqual(tasks('Checks'),['b'])
+  assert.deepEqual(tasks('QA'),['c'])
+  assert.deepEqual(tasks('You'),['d'])
+})
+
+test('workspace keeps every open, completed and stopped task across parallel desks',()=>{
+  const team={roles:[{name:'Developer',tasks:['a','b']},{name:'QA',tasks:['a']},{name:'Frontend',tasks:[]}],queue:['q2','q1']}
+  const history=[{id:'q1',status:'queued',assigned:['Frontend']},{id:'q2',status:'queued',assigned:['Manager']},
+    {id:'c',status:'review changes'},{id:'a',status:'running'},{id:'b',status:'running'},{id:'d',status:'stopped'},
+    ...Array.from({length:9},(_,i)=>({id:String(i),status:'applied'}))]
+  const rows=workspaceRows(team,history)
+  assert.deepEqual(rows.current.map(h=>h.id),['a','b','c','q2','q1'])
+  assert.deepEqual(rows.current[0].owners,['QA','Developer'])
+  assert.deepEqual(rows.current[4].owners,['Frontend'])
+  assert.equal(rows.completed.length,9)
+  assert.equal(rows.stopped.length,1)
+})
+
+test('board groups all assignments once and separates stopped work',()=>{
+  const team={roles:[{name:'Developer',tasks:['a','b']},{name:'Reviewer',tasks:['c']}],checking:['b']}
+  const history=['running','running','running','queued','blocked','review changes','applied','stopped']
+    .map((status,i)=>({status,id:'abcdefgh'[i],assigned:['Developer']}))
+  const rows=workspaceRows(team,history)
+  assert.deepEqual(taskColumns(rows).map(c=>c.tasks.map(t=>t.id)),[['d'],['a'],['b','c'],['e','f'],['g']])
+  assert.deepEqual(rows.stopped.map(t=>t.id),['h'])
 })

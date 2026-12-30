@@ -78,3 +78,61 @@ export function floor(t){
   if(nodes.size>1)nodes.delete('in')
   return {stations:[...nodes.values()],running}
 }
+
+// Group live assignments without merging any task's messages or approvals.
+export function teamFloor(team,history){
+  const checking=new Set(team.checking||[])
+  const roles=new Map(team.roles.map(r=>[r.name,r]))
+  const needs=history.filter(h=>decisions.includes(h.status)||['waiting','paused','blocked','needs-inspection'].includes(h.status))
+  const station=(name,kind,ids,description)=>{
+    const active=new Set(ids)
+    const items=history.filter(h=>active.has(h.id)||kind!=='out'&&kind!=='checks'&&h.status==='queued'&&h.assigned?.includes(name))
+    const count=active.size
+    const label=count?count+(kind==='out'?' pending':' active'):items.length?items.length+' queued':kind==='out'?'Up to date':'Available'
+    return {id:kind+':'+name,name,kind,items,description,label,state:count?'current':'idle'}
+  }
+  const role=(name,kind)=>{
+    const r=roles.get(name)
+    return station(name,kind,(r?.tasks||[]).filter(id=>!checking.has(id)),(r?.capacity||1)+' simultaneous assignment'+(r?.capacity===1?'':'s'))
+  }
+  const extras=team.roles.filter(r=>!['Manager','Developer','Reviewer'].includes(r.name)&&(r.tasks.length||history.some(h=>h.status==='queued'&&h.assigned?.includes(r.name))))
+  return [role('Manager','plan'),...extras.map(r=>role(r.name,'auxiliary')),role('Developer','execute'),
+    station('Checks','checks',checking,'Verification runs in an isolated copy.'),role('Reviewer','review'),
+    station('You','out',needs.map(h=>h.id),'Tasks awaiting your decision or intervention.')]
+}
+
+const statuses={'review changes':'Awaiting approval','needs-review':'Changes requested','needs-inspection':'Inspect changes',
+  waiting:'Waiting for you',paused:'Paused',blocked:'Blocked',queued:'Queued',running:'Working',pausing:'Pausing',stopping:'Stopping',
+  answered:'Answered',applied:'Applied',accepted:'Accepted',planned:'Plan ready',stopped:'Stopped'}
+
+// One row per task, even when multiple specialists are working on it.
+export function workspaceRows(team,history){
+  const stations=teamFloor(team,history)
+  const current=[],closed=[]
+  const order=new Map((team.queue||[]).map((id,i)=>[id,i]))
+  for(const h of history){
+    const owners=stations.filter(s=>s.items.includes(h)).map(s=>s.name)
+    const queued=h.status==='queued'
+    const checking=team.checking?.includes(h.id)
+    const ongoing=active.includes(h.status)
+    const pending=ongoing||queued||owners.length>0
+    const row={...h,owners:owners.length?owners:pending?h.assigned||[]:[],
+      label:checking?'Verifying':statuses[h.status]||h.status,
+      rank:ongoing?0:queued?2:1}
+    if(pending)current.push(row)
+    else closed.push(row)
+  }
+  current.sort((a,b)=>a.rank-b.rank||(a.rank===2?(order.get(a.id)??Infinity)-(order.get(b.id)??Infinity):0))
+  return {stations,current,completed:closed.filter(h=>h.status!=='stopped'),stopped:closed.filter(h=>h.status==='stopped')}
+}
+
+export function taskColumns({current,completed}){
+  const columns=['Queued','Working','In review','Needs you','Completed'].map(title=>({title,tasks:[]}))
+  for(const row of current){
+    const lane=row.status==='queued'?0:row.owners.includes('You')?3:
+      row.owners.some(name=>name==='Checks'||name==='Reviewer')?2:1
+    columns[lane].tasks.push(row)
+  }
+  columns[4].tasks=completed
+  return columns
+}
