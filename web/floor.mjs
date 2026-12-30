@@ -80,7 +80,7 @@ export function floor(t){
 }
 
 // Group live assignments without merging any task's messages or approvals.
-export function teamFloor(team,history){
+export function teamFloor(team,history,agents=[],flow={}){
   const checking=new Set(team.checking||[])
   const roles=new Map(team.roles.map(r=>[r.name,r]))
   const needs=history.filter(h=>decisions.includes(h.status)||['waiting','paused','blocked','needs-inspection'].includes(h.status))
@@ -95,9 +95,27 @@ export function teamFloor(team,history){
     const r=roles.get(name)
     return station(name,kind,(r?.tasks||[]).filter(id=>!checking.has(id)),(r?.capacity||1)+' simultaneous assignment'+(r?.capacity===1?'':'s'))
   }
-  const extras=team.roles.filter(r=>!['Manager','Developer','Reviewer'].includes(r.name)&&(r.tasks.length||history.some(h=>h.status==='queued'&&h.assigned?.includes(r.name))))
-  return [role('Manager','plan'),...extras.map(r=>role(r.name,'auxiliary')),role('Developer','execute'),
-    station('Checks','checks',checking,'Verification runs in an isolated copy.'),role('Reviewer','review'),
+  const placed=new Set(['Manager','Developer','Reviewer','Checks','You'])
+  const group=names=>{
+    const result=[]
+    for(const name of names){
+      if(placed.has(name))continue
+      placed.add(name)
+      result.push({...role(name,'auxiliary'),parallel:result.length>0})
+    }
+    return result
+  }
+  const fixed=groups=>(groups||[]).flatMap(batch=>group(batch.map(a=>a.name)))
+  const start=fixed(flow.beforePlan),develop=fixed(flow.beforeExecute),review=fixed(flow.beforeReview)
+  const pinned=stage=>group(agents.filter(a=>a.placement===stage).map(a=>a.name))
+  const before=pinned('develop'),after=pinned('review')
+  for(const r of team.roles){
+    if(placed.has(r.name)||!(r.tasks.length||history.some(h=>h.status==='queued'&&h.assigned?.includes(r.name))))continue
+    const target=r.name==='QA'&&agents.some(a=>a.name===r.name)?after:before
+    target.push(role(r.name,'auxiliary'))
+  }
+  return [...start,role('Manager','plan'),...before,...develop,role('Developer','execute'),
+    station('Checks','checks',checking,'Verification runs in an isolated copy.'),...after,...review,role('Reviewer','review'),
     station('You','out',needs.map(h=>h.id),'Tasks awaiting your decision or intervention.')]
 }
 
@@ -106,8 +124,10 @@ const statuses={'review changes':'Awaiting approval','needs-review':'Changes req
   answered:'Answered',applied:'Applied',accepted:'Accepted',planned:'Plan ready',stopped:'Stopped'}
 
 // One row per task, even when multiple specialists are working on it.
-export function workspaceRows(team,history){
-  const stations=teamFloor(team,history)
+export function workspaceRows(team,history,agents,flow){
+  const live=new Map(team.live?.map(item=>[item.id,item]))
+  history=history.filter(h=>!h.archived).map(h=>({...h,live:live.get(h.id)}))
+  const stations=teamFloor(team,history,agents,flow)
   const current=[],closed=[]
   const order=new Map((team.queue||[]).map((id,i)=>[id,i]))
   for(const h of history){
@@ -126,6 +146,13 @@ export function workspaceRows(team,history){
   return {stations,current,completed:closed.filter(h=>h.status!=='stopped'),stopped:closed.filter(h=>h.status==='stopped')}
 }
 
+export function taskTone(h){
+  if(['blocked','failed','error'].includes(h.status)||h.checks?.passed<h.checks?.total)return 'error'
+  if(['needs-review','needs-inspection','review changes','waiting','paused','pausing'].includes(h.status))return 'warning'
+  if(['applied','accepted','answered','planned'].includes(h.status))return 'success'
+  return h.status==='running'?'info':'neutral'
+}
+
 export function taskColumns({current,completed}){
   const columns=['Queued','Working','In review','Needs you','Completed'].map(title=>({title,tasks:[]}))
   for(const row of current){
@@ -135,4 +162,20 @@ export function taskColumns({current,completed}){
   }
   columns[4].tasks=completed
   return columns
+}
+
+export function activity(h,name){
+  if(h.live?.checking)return h.live.checking
+  if(h.status==='queued')return h.reason||'Waiting for '+(h.assigned?.join(' + ')||'a team slot')
+  if(h.status==='running'){
+    const event=h.live?.activity.find(a=>a.name===name)?.event
+    return event||({Manager:h.kind==='ask'?'Answering':'Planning',Developer:'Preparing changes',Reviewer:'Reviewing',Checks:'Verifying',Assistant:'Answering'})[name]||'Working'
+  }
+  if(h.commit)return 'Committed · '+h.commit.slice(0,7)
+  if(h.status==='review changes')return 'Ready for approval'
+  return h.label||statuses[h.status]||h.status
+}
+
+export function matches(h,query){
+  return [h.ticket,h.goal,h.title,h.label,...h.owners,h.commit].join(' ').toLowerCase().includes(query.trim().toLowerCase())
 }

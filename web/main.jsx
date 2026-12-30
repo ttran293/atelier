@@ -6,11 +6,11 @@ import {usePreference} from './preference.jsx'
 import {Team,TeamDetails} from './team.jsx'
 import {Decision} from './decision.jsx'
 import {createRoot} from 'react-dom/client'
-import {PanelLeftClose,PanelLeftOpen,Workflow,DraftingCompass,Plus,History,Users,BookOpen,GitBranch,ChartNoAxesCombined,ChevronDown,ChevronRight,ArrowUp,ArrowRight,Menu,X,Settings2,Pause,Play,Square,Check,RotateCcw,Folder,ChevronsUpDown,MessageSquare,ShieldCheck,Trash2,Pencil,Clock3,Radio,FileDiff,SlidersHorizontal,Brain,AtSign,Copy,Save,Paperclip} from 'lucide-react'
+import {PanelLeftClose,PanelLeftOpen,LayoutDashboard,ClipboardList,CodeXml,ScanSearch,ListChecks,PanelsTopLeft,Database,UserRound,DraftingCompass,Plus,History,Users,BookOpen,GitBranch,ChartColumn,ChevronDown,ChevronRight,ArrowUp,ArrowRight,Menu,X,Settings2,Pause,Play,Square,Check,RotateCcw,Folder,ChevronsUpDown,MessageSquare,ShieldCheck,Trash2,Pencil,Clock3,Radio,FileDiff,SlidersHorizontal,Brain,AtSign,Copy,Save,Paperclip} from 'lucide-react'
 
 const fmt=n=>n==null?'—':n.toLocaleString()
 const stamp=s=>new Date(s).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
-const pages={Workspace:Workflow,History,Agents:Users,Workflows:GitBranch,Memory:BookOpen,Usage:ChartNoAxesCombined}
+const pages={Workspace:LayoutDashboard,History,Agents:Users,Workflows:GitBranch,Memory:BookOpen,Usage:ChartColumn}
 const running=['running','pausing','stopping']
 const pending=['waiting','paused','blocked','needs-review','review changes']
 const open=t=>t.status==='queued'||running.includes(t.status)||pending.includes(t.status)
@@ -23,16 +23,9 @@ async function api(project,body,task){
   return data
 }
 function Avatar({name}){
-  const i=['Manager','Developer','Reviewer','QA','Frontend','Backend','Assistant','Architect','Analyst'].indexOf(name)
-  const tint=['#e6e0ff','#d4eee8','#ffe4ce','#f8ddef','#dbedff','#f8eab9'][Math.abs(i)%6]
-  const ink=['#6046aa','#197361','#b65121','#a34274','#2361a3','#846023'][Math.abs(i)%6]
-  return <svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
-    <rect width="36" height="36" rx="11" fill={tint}/>
-    <g fill={ink}>{i%2===0?<path d="M17 8h2v6h-2zM15 7h6v3h-6z"/>:<path d="M10 9h3v5h-3zM23 9h3v5h-3z"/>}
-    <path d="M10 12h16v2h2v11h-3v2H11v-2H8V14h2zM5 17h2v5H5zM29 17h2v5h-2z"/></g>
-    <path d="M12 17h3v4h-3zM21 17h3v4h-3z" fill="white"/>
-    {i%3!==1&&<path stroke="white" strokeWidth="1.4" d="M16 23h4"/>}
-  </svg>
+  const Icon=({Manager:ClipboardList,Developer:CodeXml,Reviewer:ScanSearch,QA:ListChecks,
+    Frontend:PanelsTopLeft,Backend:Database,Assistant:MessageSquare,Architect:DraftingCompass,Analyst:ChartColumn})[name]||UserRound
+  return <span className="roleIcon" aria-hidden="true"><Icon/></span>
 }
 function Tag({status}){return <span className={'tag '+status.split(' ')[0]}>{({'needs-review':'Changes requested','review changes':'Ready for approval'})[status]??status}</span>}
 function Field({title,children}){return <label className="field"><span>{title}</span>{children}</label>}
@@ -133,12 +126,12 @@ function Composer({data,draft:o,setDraft,preview,ready,routingError,start,busy})
       <Field title="Workflow"><Select label="Workflow" value={o.workflow} items={Object.keys(data.flows)} set={workflow=>patch({workflow,parent:undefined,plan:undefined})}/></Field>
       <Field title="Level of detail"><Select label="Profile" value={o.profile} set={profile=>patch({profile})} items={[['economy','Economy'],['balanced','Balanced'],['thorough','Thorough']]}/></Field>
       <Limits o={o} set={patch}/>
-      <label className="check"><input type="checkbox" checked={o.automatic} onChange={e=>patch({automatic:e.target.checked})}/>Choose specialists automatically</label>
+      <label className="check"><input type="checkbox" checked={o.automatic} onChange={e=>patch({automatic:e.target.checked})}/>Use the project team</label>
       {!o.automatic&&<div className="wrap">{data.agents.map(a=><label className="check" key={a.name}><input type="checkbox" checked={o.agents.includes(a.name)} onChange={e=>patch({strategy:'team',agents:e.target.checked?[...o.agents,a.name]:o.agents.filter(n=>n!==a.name)})}/>{a.name}</label>)}</div>}
       <small>Use the full team to assign extra agents. Specialists work read-only.</small>
     <div className="queueOptions">
       <Field title="Priority"><Select label="Priority" value={o.priority||'normal'} set={priority=>patch({priority})} items={[['high','High'],['normal','Normal'],['low','Low']]}/></Field>
-      <Field title="Start after"><Select label="Dependency" value={o.dependsOn||''} set={id=>patch({dependsOn:id||undefined})} items={[['','No dependency'],...data.history.filter(h=>open(h)&&h.mode==='live').map(h=>[h.id,h.goal+' · '+stamp(h.updated)])]}/></Field>
+      <Field title="Start after"><Select label="Dependency" value={o.dependsOn||''} set={id=>patch({dependsOn:id||undefined})} items={[['','No dependency'],...data.history.filter(h=>!h.archived&&open(h)&&h.mode==='live').map(h=>[h.id,h.goal+' · '+stamp(h.updated)])]}/></Field>
     </div>
       </details>
     </dialog>
@@ -180,7 +173,7 @@ function Task({t,online,act,busy,follow,remember,agents,parent}){
     <CheckReports t={t} stamp={stamp}/>
     {(title!==goal||goal.length>100||!!t.attachments?.length)&&<details className="original"><summary><Paperclip/>Full request{t.attachments?.length?" · "+t.attachments.length+" attached":""} <ChevronDown/></summary><Gallery files={t.attachments}/><Message>{goal}</Message></details>}
     <div className="row taskmeta">{active&&<button className="right" disabled={busy||t.status!=='running'} onClick={()=>act({action:'pause'})}><Pause/>Pause after stage</button>}
-    {open(t)&&!decision&&<button className="danger" disabled={busy} onClick={()=>act({action:'stop'})}><Square/>Stop</button>}</div>
+    {!t.archived&&open(t)&&!decision&&<button className="danger" disabled={busy} onClick={()=>act({action:'stop'})}><Square/>Stop</button>}</div>
     {t.options.parent&&<button className="link parent" onClick={parent}>← Return to original task</button>}
     {t.error&&<div className="alert">{t.error}</div>}
     {t.status==='queued'&&<div className="panel">
@@ -188,7 +181,7 @@ function Task({t,online,act,busy,follow,remember,agents,parent}){
       <div className="wrap foot"><Select label="Queue priority" value={t.options.priority||'normal'} set={priority=>act({action:'priority',priority})} items={[['high','High priority'],['normal','Normal priority'],['low','Low priority']]}/>
       <button disabled={busy} onClick={()=>act({action:'pause'})}>Pause task</button></div>
     </div>}
-    {decision?<Decision key={t.status} t={t} act={act} busy={busy} limits={adjust}>{diff}</Decision>:diff}
+    {decision&&!t.archived?<Decision key={t.status} t={t} act={act} busy={busy} limits={adjust}>{diff}</Decision>:diff}
     {!(decision||waiting||active)&&!t.approval&&<>
     {t.memory.length>0&&<details><summary><BookOpen/>Context used · {t.memory.length} notes</summary>{t.memory.map((n,i)=><p key={i}>{n.source} · {n.text}</p>)}</details>}
     {t.steps.map((s,i)=><React.Fragment key={i}>{t.messages.filter(m=>m.after===i).map((m,j)=><p className="mine" key={j}>@{m.to} {m.text}</p>)}<Report step={s}/></React.Fragment>)}
@@ -197,7 +190,7 @@ function Task({t,online,act,busy,follow,remember,agents,parent}){
     {t.approval&&<div className="panel approved"><strong>Approved by you · {stamp(t.approval.time)}</strong>
       <p>{t.approval.override?'Reviewer decision overridden. ':''}{t.approval.commit?'Committed locally · '+t.approval.commit.slice(0,10):t.approval.alreadyPresent?'Patch already present. No files changed.':t.write?'Patch applied to your checkout.':'Result accepted.'}</p>
       {t.approval.note&&<Message>{t.approval.note}</Message>}</div>}
-    {open(t)&&!decision&&t.status!=='queued'&&<div className="panel guidance">
+    {!t.archived&&open(t)&&!decision&&t.status!=='queued'&&<div className="panel guidance">
       {waiting&&next&&<h3>Next step · {next.map(a=>a.name).join(' + ')}</h3>}
       {waiting&&next?.[0].stage==='execute'&&t.plan&&<Field title="Edit the plan before execution"><textarea value={plan} onChange={e=>setPlan(e.target.value)}/></Field>}
       {waiting&&next&&<button disabled={busy||!!msg.trim()||!!(t.plan&&!plan.trim())} className="primary" onClick={()=>act({action:'continue',text:plan})}><Play/>{t.status==='blocked'?'Retry stage':t.status==='paused'?'Resume':'Approve and continue with '+next.map(a=>a.name).join(' + ')}</button>}
@@ -229,8 +222,8 @@ function Task({t,online,act,busy,follow,remember,agents,parent}){
       </details>
     </>}
     {!active&&<div className="wrap foot">
-      {decision&&<button className="danger" disabled={busy} onClick={()=>act({action:'stop'})}>Stop task</button>}<button onClick={()=>follow(false)}><MessageSquare/>Start follow-up</button>
-      {t.canHandoff&&<button className="primary" disabled={busy} title="Use this answer and attachments in a separate copy. Stop for approval." onClick={()=>act({action:'handoff'})}>Send to Developer in isolated copy <ArrowRight/></button>}
+      {!t.archived&&decision&&<button className="danger" disabled={busy} onClick={()=>act({action:'stop'})}>Stop task</button>}<button onClick={()=>follow(false)}><MessageSquare/>Start follow-up</button>
+      {!t.archived&&t.canHandoff&&<button className="primary" disabled={busy} title="Use this answer and attachments in a separate copy. Stop for approval." onClick={()=>act({action:'handoff'})}>Send to Developer in isolated copy <ArrowRight/></button>}
       {t.status==='planned'&&t.options.mode==='live'&&<button className="primary" onClick={()=>follow(true)}>Resume plan <ArrowRight/></button>}
       {t.steps.some(s=>s.output)&&<button onClick={remember}><BookOpen/>Save a note</button>}</div>}
   </>
@@ -290,7 +283,7 @@ function App(){
     return ()=>{counter.current++;stream.close()}
   },[project,id])
   const fingerprint=data?.raw+JSON.stringify(data?.agents)
-  const routeKey=JSON.stringify({...draft,scope:undefined,attachments:undefined,checks:undefined,autopilot:undefined,write:false})
+  const routeKey=JSON.stringify({fingerprint,...draft,scope:undefined,attachments:undefined,checks:undefined,autopilot:undefined,write:false})
   effect(()=>{
     if(page!=='Workspace'||!data||!draft.goal.trim()){setPreview(null);routeError('');return}
     let ok=true;routeError('')
@@ -311,7 +304,7 @@ function App(){
       const result=await api(project,body)
       if(result.id){setDraft({...initial,workflow:draft.workflow});setPreview(null);go('Workspace');window.scrollTo(0,0)}
       else if(result.project){setPath('');if(result.project===project){setDrawer('');refresh()}else switchProject(result.project)}
-      else{await refresh();if(body.type!=='command')setSaved('Saved')}
+      else{await refresh();if(body.type!=='command'&&!(page==='Workspace'&&body.type==='agents'))setSaved('Saved')}
       return true
     }catch(e){
       error(e.message)
@@ -328,7 +321,7 @@ function App(){
     go('Workspace');requestAnimationFrame(()=>document.querySelector('[aria-label="Task prompt"]')?.focus())
   }
   const history=rows=>rows.map(h=><button className={'history '+(id===h.id?'picked':'')} key={h.id} onClick={()=>go('Workspace',h.id)}>
-    <span title={h.goal}>{h.goal}</span><small>{page==='History'&&stamp(h.updated)+' · '}{({'needs-review':'Changes requested','review changes':'Awaiting approval'})[h.status]||h.status}{h.mode==='demo'?' · Demo':''}</small></button>)
+    <span title={h.goal}>{h.ticket} · {h.title||h.goal}</span><small>{page==='History'&&stamp(h.updated)+' · '}{({'needs-review':'Changes requested','review changes':'Awaiting approval'})[h.status]||h.status}{h.mode==='demo'?' · Demo':''}</small></button>)
   return <div className={'shell '+drawer+(compact?' compact':'')}>
     {drawer&&<button className="scrim" aria-label="Close sidebar" onClick={()=>setDrawer('')}/>}
     <aside id="navigation">
@@ -353,13 +346,14 @@ function App(){
       <article>
         {err&&!t&&<div role="alert" className="alert">{err} <button onClick={()=>error('')}><X/></button></div>}
         {saved&&<small className="saved">✓ {saved}</small>}
-        {page==='Workspace'&&data.team&&<Team key={project} {...{data,go,t,online}}
+        {page==='Workspace'&&data.team&&<Team key={project} draft={draft} error={err} {...{data,go,t,online,save,busy}}
           composer={<div className="assignment"><Composer {...{data,draft,setDraft,busy}} preview={draft.goal.trim()?preview:null} ready={!!preview&&preview.routeKey===routeKey&&!routingError} routingError={routingError} start={write=>save({type:'start',options:{...draft,write,mode:'live',scope:write?draft.scope?.map(p=>p.trim()).filter(Boolean):[],checks:write?draft.checks:[]}})}/></div>}>
           {t&&<section className="focusedTask">{err&&<div role="alert" className="alert">{err}<button aria-label="Dismiss error" onClick={()=>error('')}><X/></button></div>}<Task key={id} parent={()=>go('Workspace',t.options.parent)} agents={data.agents} {...{t,busy,follow,online}} act={command=>save({type:'command',command:{...command,id,revision:t.revision}})} remember={()=>{go('Memory');setSeed(t.steps.filter(s=>s.output&&s.stage!=='review').at(-1)?.output?.slice(0,4000)||'')}}/></section>}
         </Team>}
-        {page==='History'&&<><h1>Task history</h1><p>{data.history.length} saved conversations in {current?.name}</p>{history(data.history)}</>}
+        {page==='History'&&<><h1>Task history</h1><p>{data.history.length} saved conversations in {current?.name}</p>{history(data.history.filter(h=>!h.archived))}
+          {data.history.some(h=>h.archived)&&<><h2 className="foot">Removed from board</h2>{history(data.history.filter(h=>h.archived))}</>}</>}
         {page==='Usage'&&<><h1>Usage</h1><p>Live dashboard tasks · {data.history.filter(h=>h.mode==='live').length} runs</p><div className="panel"><Usage large rows={data.history.filter(h=>h.mode==='live').map(h=>({...h,outputTokens:h.output}))}/></div>
-          {data.history.map(h=><button key={h.id} className="history" onClick={()=>go('Workspace',h.id)}><span>{h.goal}</span><small>{h.mode} · {h.calls} calls · {fmt(h.tokens)} tokens · {stamp(h.updated)}</small></button>)}
+          {data.history.map(h=><button key={h.id} className="history" onClick={()=>go('Workspace',h.id)}><span>{h.ticket} · {h.title||h.goal}</span><small>{h.mode} · {h.calls} calls · {fmt(h.tokens)} tokens · {stamp(h.updated)}</small></button>)}
           {data.terminal.length>0&&<><h2 className="foot">CLI and earlier runs</h2><p>Reported separately because only totals were recorded.</p>
             {data.terminal.map(h=><div className="history" key={h.id}><span>{h.name} · {h.status}</span><small>{h.demo?'demo':'live'} · {h.calls} calls · {fmt(h.tokens)} tokens · {stamp(h.updated)}</small></div>)}</>}</>}
         {['Agents','Memory','Workflows'].includes(page)&&<Settings key={page+project} {...{data,save,page,seed}}/>}

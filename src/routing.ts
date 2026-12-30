@@ -2,7 +2,7 @@ import {z} from "zod";
 import {role,limit,PublicError,type Workflow} from "./core.js";
 
 export const agentName=z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,39}$/);
-export const specialist=role.extend({name:agentName});
+export const specialist=role.extend({name:agentName,placement:z.enum(["develop","review","off"]).optional()});
 export type Specialist=z.infer<typeof specialist>;
 export const defaults:Specialist[]=[
   ["Architect","Inspect boundaries and interfaces. Identify risks and propose the smallest viable design."],
@@ -47,8 +47,14 @@ export function route(f:Workflow,o:Settings,agents:Specialist[]) {
       if(/\b(debug|bug|test|fix)\b/i.test(o.goal))enabled.add("QA");
     }
   }
-  const helpers=agents.filter(a=>enabled.has(a.name)).map(a=>({...a,stage:"auxiliary" as const}));
-  const before=helpers.filter(a=>a.name!=="QA"),after=helpers.filter(a=>a.name==="QA");
+  // Explicit workflow stages already schedule their own specialists.
+  const scheduled=new Set([...(o.plan||kind==="audit"?[]:f.beforePlan??[]),...f.beforeExecute??[],...f.beforeReview??[]]
+    .flat().map(a=>a.name.toLowerCase()));
+  const helpers=agents.filter(a=>!scheduled.has(a.name.toLowerCase()) &&
+    (o.automatic && a.placement ? a.placement!=="off" : enabled.has(a.name)))
+    .map(a=>({...a,stage:"auxiliary" as const}));
+  const reviewing=(a:Specialist)=>a.placement==="review"||(!a.placement&&a.name==="QA");
+  const before=helpers.filter(a=>!reviewing(a)),after=helpers.filter(reviewing);
   const readOnly={...f.execute,instructions:f.execute.instructions+"\nThis is a read-only assignment. Do not implement or edit. Answer directly and cite the facts you checked."};
   const planning=[...groups(f.beforePlan),batch("plan","Manager")];
   const work:Batch[]=[...(before.length?[before]:[]),...groups(f.beforeExecute),

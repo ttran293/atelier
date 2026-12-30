@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {floor,teamFloor,workspaceRows,taskColumns} from '../web/floor.mjs'
+import {taskTone,floor,teamFloor,workspaceRows,taskColumns,activity,matches} from '../web/floor.mjs'
 
 const step=(name,stage,time,status='done')=>({name,stage,time,status})
 const plan=step('Manager','plan','01')
@@ -74,4 +74,36 @@ test('board groups all assignments once and separates stopped work',()=>{
   const rows=workspaceRows(team,history)
   assert.deepEqual(taskColumns(rows).map(c=>c.tasks.map(t=>t.id)),[['d'],['a'],['b','c'],['e','f'],['g']])
   assert.deepEqual(rows.stopped.map(t=>t.id),['h'])
+})
+
+test('match ticket, role and short title while reporting the actual live activity',()=>{
+  const h={ticket:'JEL-003',title:'Fix navigation',owners:['Developer'],status:'running',live:{activity:[{name:'Developer',event:'Running a command'}]}}
+  for(const query of ['jel-003','navigation','developer'])assert.ok(matches(h,query))
+  assert.equal(matches(h,'missing'),false)
+  assert.equal(activity(h,'Developer'),'Running a command')
+  h.live.checking='Running npm run lint'
+  assert.equal(activity(h,'Checks'),h.live.checking)
+})
+
+test('removed tasks disappear from all lists, desks and board counts',()=>{
+  const rows=workspaceRows({roles:[]},['blocked','review changes','answered','stopped'].map((status,id)=>({id,status,archived:true})))
+  assert.equal(rows.stopped.length,0)
+  assert.ok(taskColumns(rows).every(c=>!c.tasks.length))
+  assert.ok(rows.stations.every(s=>!s.items.length))
+})
+
+test('board shows assigned specialists in workflow order and retains live assignments',()=>{
+  const agents=[{name:'QA',placement:'review'},{name:'UX',placement:'develop'},{name:'API',placement:'develop'},{name:'Old',placement:'off'}]
+  const team={roles:[{name:'Old',tasks:[]}]}
+  const map=teamFloor(team,[],agents)
+  assert.deepEqual(map.map(s=>s.name),['Manager','UX','API','Developer','Checks','QA','Reviewer','You'])
+  assert.equal(map[2].parallel,true)
+  team.roles[0].tasks=['still-working']
+  assert.ok(teamFloor(team,[],agents).some(s=>s.name==='Old'))
+})
+
+test('status colors separate failed checks, approvals, progress and success',()=>{
+  for(const [status,tone] of Object.entries({blocked:'error','review changes':'warning','needs-review':'warning',running:'info',answered:'success',applied:'success',queued:'neutral'}))
+    assert.equal(taskTone({status}),tone)
+  assert.equal(taskTone({status:'needs-review',checks:{passed:1,total:2}}),'error')
 })

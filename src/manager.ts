@@ -1,5 +1,6 @@
 import {existsSync} from "node:fs";
-import {join} from "node:path";
+import {diffStats,shortTitle} from "./board.js";
+import {basename,join} from "node:path";
 import {randomUUID} from "node:crypto";
 import {z} from "zod";
 import {PublicError,reviewResult,type Provider,type Workflow} from "./core.js";
@@ -16,6 +17,8 @@ import {Store} from "./store.js";
 type Step={batch?:string;commands?:number;editMode?:string;name:string;stage:string;status:string;output?:string;tokens?:number;input?:number;cached?:number;generated?:number;time:string;model?:string;effort?:string;activity?:string[]};
 type Message={to:string;text:string;time:string;after:number};
 type Task={
+  archived?:boolean;ticket?:string;title?:string;stats?:ReturnType<typeof diffStats>;
+  events?:{time:string;text:string}[];
   queuedAt?:string;reason?:string;reserved?:boolean;
   evidenceNeeded?:boolean;preparing?:boolean;reviewerOnly?:boolean;checks?:Check[];verification?:{attempt:number;after?:number;checks:Check[]}[];checking?:string;files?:string[];
   id:string;revision:number;updated:string;options:Settings;status:string;kind:string;flow:Workflow;
@@ -25,7 +28,7 @@ type Task={
   approval?:{commit?:string;time:string;override:boolean;alreadyPresent:boolean;note?:string};
 };
 export const command=z.object({
-  id:z.uuid(),revision:z.number().int(),priority:priority.optional(),action:z.enum(["priority","continue","pause","stop","revise","apply","message","retry","limit","consult","rereview","prepare","approve","handoff"]),
+  id:z.uuid(),revision:z.number().int(),priority:priority.optional(),action:z.enum(["priority","continue","pause","stop","revise","apply","message","retry","limit","consult","rereview","prepare","approve","handoff","archive","restore"]),
   commitMessage:z.string().trim().min(1).max(200).regex(/^[^\r\n\0]+$/).optional(),
   attachments:attachments.optional(),override:z.boolean().optional(),alreadyPresent:z.boolean().optional(),
   text:z.string().trim().max(64000).optional(),to:z.string().optional(),calls:z.number().int().positive().max(100).optional(),
@@ -43,24 +46,51 @@ const daily=(t:Task)=>{
   for(const s of t.steps)days[day(s.time)]=(days[day(s.time)]??0)+(s.tokens??0);
   return days;
 };
-const brief=(t:Task)=>({id:t.id,priority:t.options.priority??"normal",dependsOn:t.options.dependsOn,
+function record(t:Task,text:string){
+  if(t.events?.at(-1)?.text!==text)t.events=[...(t.events??[]),{text,time:now()}].slice(-8);
+}
+const brief=(t:Task)=>({id:t.id,archived:t.archived,
+  ticket:t.ticket,title:t.title||shortTitle(t.options.goal),stats:t.stats,commit:t.approval?.commit,events:t.events,
+  checks:t.checks?.length?{total:t.checks.length,passed:t.checks.filter(c=>c.passed).length}:undefined,
+  issue:t.error?.slice(0,140),done:t.steps.filter(s=>s.status==="done").length,
+  remaining:Math.max(0,t.queue.flat().length-(t.status==="running"&&t.steps.at(-1)?.batch?
+    t.steps.filter(s=>s.batch===t.steps.at(-1)?.batch&&s.status==="done"&&t.queue[0]?.some(a=>a.name===s.name)).length:0)),attempt:t.attempt,
+priority:t.options.priority??"normal",dependsOn:t.options.dependsOn,
   queuedAt:t.queuedAt,reason:t.reason,maxTokens:t.maxTokens,daily:daily(t),
-  assigned:t.queue[0]?.map(a=>a.name)??[],scope:t.options.scope,reserved:t.reserved,
+  assigned:t.queue[0]?.map(a=>a.name)??[],scope:t.options.scope,reserved:t.archived?false:t.reserved,
   updated:t.updated,goal:t.options.goal.slice(0,130),status:t.status,
   mode:t.options.mode,kind:t.kind,calls:t.steps.length,tokens:usage(t),input:t.steps.reduce((n,s)=>n+(s.input??0),0),
   cached:t.steps.reduce((n,s)=>n+(s.cached??0),0),output:t.steps.reduce((n,s)=>n+(s.generated??0),0)});
 
 export class Manager {
+  private ticket(){
+    const n=(this.store.get<number>("internal","lastTicket")??0)+1;
+    this.store.put("internal","lastTicket",n);
+    const prefix=basename(this.store.root).replace(/[^a-z0-9]/gi,"").slice(0,3).toUpperCase()||"TASK";
+    return prefix+"-"+String(n).padStart(3,"0");
+  }
   private pending=new Map<string,Task>();
   private settings:TeamSettings;
-  active=new Map<string,{task:Task;abort:AbortController}>();
+  active=new Map<string,{task:Task;abort:AbortController;workers:{name:string;slot:number}[]}>();
   constructor(readonly store:Store,private change:()=>void,private provider:Provider=live,private structured=provider===live){
     this.settings=store.get<TeamSettings>("settings","team")??{capacity:{}};
-    for(const row of store.list<ReturnType<typeof brief>>("summary")){
-      if(!row.daily){
-        const task=store.get<Task>("task",row.id);
-        if(task?.options&&task.queue&&task.steps)store.put("summary",row.id,brief(task));
-      }
+    const rows=store.list<ReturnType<typeof brief>>("summary");
+    if(rows.some(r=>!r.ticket||!r.daily)){
+      store.db.exec("BEGIN IMMEDIATE");
+      try{
+        for(const row of [...rows].reverse()){
+          if(row.ticket&&row.daily)continue;
+          const task=store.get<Task>("task",row.id);
+          if(!task?.options||!task.queue||!task.steps)continue;
+          task.ticket??=this.ticket();
+          if(task.patch)task.stats=diffStats(Buffer.from(task.patch,"base64").toString());
+          store.put("task",row.id,task);
+          store.put("summary",row.id,brief(task));
+        }
+        store.db.exec("COMMIT");
+      }catch(e){store.db.exec("ROLLBACK");throw e;}
+    }
+    for(const row of rows){
       if(["queued","running","stopping","pausing","applying"].includes(row.status)){
         const t=this.load(row.id);
         for(const s of t.steps)if(s.status==="running")s.status="interrupted";
@@ -93,11 +123,19 @@ export class Manager {
   }
   private files(t:Task){return this.store.get<Attachment[]>("attachments",t.id)??[];}
   summaries(){return this.store.list<ReturnType<typeof brief>>("summary");}
-  save(t:Task){
+  save(t:Task,visibilityOnly=false){
     if(t.status==="stopped"||success.includes(t.status)||(!t.patch&&open.includes(t.status)))delete t.reserved;
-    t.revision++;t.updated=now();
+    t.revision++;if(!visibilityOnly)t.updated=now();
     this.store.db.exec("BEGIN IMMEDIATE");
-    try{this.store.put("task",t.id,t);this.store.put("summary",t.id,brief(t));this.store.db.exec("COMMIT");}
+    try{
+      t.ticket??=this.ticket();
+      if(!visibilityOnly){
+      if(t.status==="running"&&t.queue.length)record(t,t.queue[0].map(m=>m.name).join(" + ")+" started");
+      else if(t.status!=="applying")record(t,t.approval?.commit?"Committed "+t.approval.commit.slice(0,7):
+        t.status==="review changes"?"Ready for approval":t.status==="needs-review"?"Changes requested":
+        t.status==="queued"?"Queued for "+t.queue[0]?.map(m=>m.name).join(" + "):t.status.charAt(0).toUpperCase()+t.status.slice(1));
+      }
+      this.store.put("task",t.id,t);this.store.put("summary",t.id,brief(t));this.store.db.exec("COMMIT");}
     catch(e){this.store.db.exec("ROLLBACK");throw e;}
     this.change();
   }
@@ -111,7 +149,10 @@ export class Manager {
   }
   start(o:Settings){
     const r=this.preview(o);
-    if(o.dependsOn)this.load(o.dependsOn);
+    if(o.dependsOn){
+      const dependency=this.load(o.dependsOn);
+      if(dependency.archived&&!success.includes(dependency.status))throw new PublicError("Restore the dependency first.");
+    }
     const files=o.attachments??[];
     validateFiles(files);
     o={...o,attachments:undefined,scope:[...new Set(o.scope?.map(p=>p.replaceAll("\\","/").replace(/\/+$/,"")))]};
@@ -144,6 +185,21 @@ export class Manager {
   act(c:z.infer<typeof command>){
     const t=this.load(c.id), active=this.active.get(t.id);
     if(t.revision!==c.revision)throw new PublicError("Task changed. Review the current stage and try again.");
+    if(c.action==="archive"||c.action==="restore"){
+      const archive=c.action==="archive";
+      if(archive===!!t.archived)throw new PublicError("Task visibility already changed.");
+      if(active||this.pending.has(t.id)||["queued","running","applying","stopping","pausing","needs-inspection"].includes(t.status))
+        throw new PublicError("Finish, pause or stop the task before removing it.");
+      const rows=this.summaries();
+      if(archive&&!success.includes(t.status)&&rows.some(r=>r.dependsOn===t.id&&r.status==="queued"))
+        throw new PublicError("A queued task depends on this one. Pause that task first.");
+      if(!archive&&t.reserved&&rows.some(r=>r.reserved&&overlaps(t.options.scope,r.scope)))
+        throw new PublicError("Another task holds the same files. Restore this proposal after that task releases them.");
+      t.archived=archive;
+      this.save(t,true);
+      this.dispatch();return;
+    }
+    if(t.archived)throw new PublicError("Restore the task before continuing.");
     const attach=()=>{
       if(!c.attachments?.length)return;
       const files=[...this.files(t),...c.attachments];
@@ -264,6 +320,10 @@ export class Manager {
     }
     for(const row of rows)if(row.status==="queued"||this.active.has(row.id))for(const name of row.assigned??[])names.add(name);
     return {dailyTokens:this.settings.dailyTokens,spent:this.today(rows),
+      live:[...this.active.values()].map(({task,workers})=>({
+        id:task.id,workers,checking:task.checking,
+        activity:task.steps.filter(s=>s.status==="running").map(s=>({name:s.name,event:s.activity?.at(-1)}))
+      })),
       checking:[...this.active.values()].filter(({task})=>task.checking).map(({task})=>task.id),
       roles:[...names].map(name=>({name,capacity:slots(this.settings,name),
         tasks:[...this.active.values()].filter(({task})=>task.queue[0]?.some(a=>a.name===name)).map(({task})=>task.id)})),
@@ -286,7 +346,7 @@ export class Manager {
       const block=(message:string)=>{
         this.pending.delete(t.id);delete t.reason;t.status="blocked";t.error=message;this.save(t);
       };
-      if(t.options.dependsOn&&(!dep||dep.status==="stopped")){
+      if(t.options.dependsOn&&(!dep||dep.status==="stopped"||dep.archived&&!success.includes(dep.status))){
         block("Dependency unavailable. Start a new task without this dependency.");continue;
       }
       if(this.settings.dailyTokens&&t.options.mode==="live"&&spent>=this.settings.dailyTokens){
@@ -314,7 +374,14 @@ export class Manager {
   private launch(t:Task){
     const abort=new AbortController();
     t.status="running";t.paused=false;t.error=undefined;
-    this.active.set(t.id,{task:t,abort});
+    const occupied=[...this.active.values()].flatMap(a=>a.workers);
+    const workers=t.queue[0].map(({name})=>{
+      let slot=1;
+      while(occupied.some(w=>w.name===name&&w.slot===slot))slot++;
+      occupied.push({name,slot});
+      return {name,slot};
+    });
+    this.active.set(t.id,{task:t,abort,workers});
     this.save(t);
     void this.drive(t,abort.signal).catch(e=>{
       t.status=abort.signal.aborted?"stopped":"blocked";
@@ -381,7 +448,7 @@ export class Manager {
               (t.write&&a.stage==="plan"&&scope.length?" Plan from the goal, scoped paths and project instructions only. Leave code inspection to the developer.":"")+
               (t.write?" Atelier runs selected verificationScripts after editing. Use recorded checks as evidence, never claim unperformed checks.":"")+
               (a.stage==="execute"&&!proposeEdits&&t.options.scope?.length===1?" When a single scoped file cannot be edited directly, propose one contiguous replacement in one fenced diff block. Use only minus lines then plus lines, preserving whitespace, with no headers. Include enough lines for a unique match.":"")+
-              (a.stage==="plan"?" Include a concrete assignment for each scheduled role and suggest missing expertise. Upcoming roles: "+t.queue.slice(1).flat().map(s=>s.name).join(", "):""),
+              (a.stage==="plan"?" Start with a single line \"Title: <short action title under 60 characters>\" followed by the plan. Include a concrete assignment for each scheduled role and suggest missing expertise. Upcoming roles: "+t.queue.slice(1).flat().map(s=>s.name).join(", "):""),
             write:t.write&&a.stage==="execute",textOnly:t.flow.access==="text",
             activity:event=>{if(event==="Running a command")s.commands=(s.commands??0)+1;s.activity=[...(s.activity??[]),event].slice(-24);this.change();},
             usage:(n,parts)=>{s.tokens=n;if(parts)Object.assign(s,{input:parts.input,cached:parts.cached,generated:parts.output});}});
@@ -415,13 +482,19 @@ export class Manager {
         }
         delete t.checking;
         t.files=result.files;t.checks=checks;
+        t.stats=result.patch.length?diffStats(result.patch.toString()):undefined;
+        if(checks.length)record(t,checks.filter(c=>c.passed).length+" of "+checks.length+" checks passed");
         (t.verification??=[]).push({attempt:t.attempt,after:t.steps.length,checks});
       }
       t.patch=result.patch.toString("base64");output=result.result;
     }else output=await run(this.store.root);
     signal.throwIfAborted();
     t.queue.shift();
-    if(role==="plan")t.plan=output;
+    if(role==="plan"){
+      const title=output.match(/^Title:[ \t]*([^\r\n]+)/i)?.[1]?.trim();
+      if(title)t.title=shortTitle(title);
+      t.plan=output;
+    }
     if(role==="execute"&&t.write&&(!t.patch||t.checks?.some(c=>!c.passed))){
       if(!t.patch&&this.proposed(t)){
         t.error="The developer proposed a replacement without editing files. Prepare it in a temporary copy to run checks and review.";

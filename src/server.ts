@@ -96,7 +96,7 @@ export function serve(root=process.cwd(),provider?:Provider) {
           case "team":manager.configure(a.settings);break;
           case "agents":{
             const names=a.agents.map(x=>x.name.toLowerCase());
-            if(new Set(names).size!==names.length||names.some(n=>["manager","team","reviewer","developer","assistant","analyst"].includes(n)))
+            if(new Set(names).size!==names.length||names.some(n=>["manager","team","reviewer","developer","assistant","analyst","checks","you"].includes(n)))
               throw new PublicError("Use unique specialist names outside the built-in team.");
             s.put("settings","agents",a.agents);break;
           }
