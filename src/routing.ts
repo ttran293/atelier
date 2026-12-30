@@ -6,6 +6,7 @@ export const specialist=role.extend({name:agentName,placement:z.enum(["develop",
 export type Specialist=z.infer<typeof specialist>;
 export const defaults:Specialist[]=[
   ["Architect","Inspect boundaries and interfaces. Identify risks and propose the smallest viable design."],
+  ["ProductOwner","Generate project ideas, rank them, and map priorities against the goal. Stay read-only."],
   ["Frontend","Inspect the UI and accessibility. Suggest concrete changes and checks."],
   ["Backend","Inspect server behavior, storage and data integrity. Report edge cases."],
   ["QA","Check the work against the goal, identify missing tests and give reproducible evidence."]
@@ -40,10 +41,11 @@ export function route(f:Workflow,o:Settings,agents:Specialist[]) {
   const groups=(spec:Workflow["beforePlan"])=>(spec??[]).map(b=>b.map(s=>({...s,stage:"auxiliary" as const})));
   const enabled=new Set(o.automatic?[]:o.agents);
   if(o.automatic && kind!=="ask" && kind!=="plan"){
-    if(o.profile==="thorough") for(const name of ["Architect","QA"])enabled.add(name);
+    if(o.profile==="thorough") for(const name of ["Architect","QA","ProductOwner"])enabled.add(name);
     if(o.profile!=="economy"){
       if(/\b(css|ui|layout|frontend|mobile|responsive)\b/i.test(o.goal))enabled.add("Frontend");
       if(/\b(database|sql|api|backend|schema|auth)\b/i.test(o.goal))enabled.add("Backend");
+      if(/\b(idea|ideas|roadmap|priority|priorities|product|backlog)\b/i.test(o.goal))enabled.add("ProductOwner");
       if(/\b(debug|bug|test|fix)\b/i.test(o.goal))enabled.add("QA");
     }
   }
