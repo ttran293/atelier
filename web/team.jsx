@@ -58,7 +58,7 @@ function TaskDrawer({row,t,close,children,save,busy}){
         <button aria-label="Close task details" title="Close (Esc)" onClick={close}><X/></button>
       </div>
       <div className="drawerBody" tabIndex={0} role="region" aria-label="Task details">
-        <h2 id="taskTitle">{taskTitle({...row,goal:t.options.goal})}</h2>
+        <h2 id="taskTitle">{t.title||taskTitle({...row,goal:t.options.goal})}</h2>
         <small>{stamp(row)} · {t.steps.length} of {t.maxCalls} calls · {format(row.tokens)}{row.maxTokens?' of '+format(row.maxTokens)+' tokens':' tokens · No task limit'}</small>
         {children}
       </div>
@@ -97,6 +97,32 @@ function CardDetails({h,now}){
         {(!stats.binary||stats.added+stats.removed>0)&&<><i>+{stats.added}</i><em>−{stats.removed}</em></>}
       </>}
     </small>}
+  </>
+}
+
+function Ideas({history,open,askOwner}){
+  const dialog=React.useRef(null)
+  const [tab,setTab]=useState('Pending')
+  const ideas=history.filter(h=>!h.archived&&(h.ideaApproved||h.kind==='idea'))
+  const group=h=>h.ideaApproved?'Approved':h.status==='stopped'?'Dismissed':'Pending'
+  const rank={low:1,medium:2,high:3}
+  const score=({ideaRatings:r})=>r?.impact?(rank[r.impact]*3+(rank[r.confidence]||0)-(rank[r.effort]||0)):0
+  const items=ideas.filter(h=>group(h)===tab).sort((a,b)=>score(b)-score(a))
+  return <>
+    <button onClick={()=>dialog.current.showModal()}>Ideas · {ideas.filter(h=>group(h)==='Pending').length}</button>
+    {createPortal(<dialog className="taskDrawer" aria-label="Ideas inbox" ref={dialog}>
+      <div className="drawerBar"><strong>Product Owner</strong><button className="right" aria-label="Close ideas" onClick={()=>dialog.current.close()}><X/></button></div>
+      <div className="drawerBody"><h2>Ideas inbox</h2>
+        <div className="wrap">{['Pending','Approved','Dismissed'].map(label=><button key={label} aria-pressed={tab===label} onClick={()=>setTab(label)}>{label}</button>)}</div>
+        <p>Ranked by estimated impact, confidence and effort.</p>
+        {items.map(h=><button className="eventLine" key={h.id} onClick={()=>{dialog.current.close();open(h.id)}}>
+          <small>{h.ticket} · {h.status==='idea'?'Awaiting approval':h.status}</small><strong>{h.title||h.goal}</strong>
+          {h.ideaRatings?.impact&&<small>Impact {h.ideaRatings.impact} · Effort {h.ideaRatings.effort||'—'} · Confidence {h.ideaRatings.confidence||'—'}</small>}
+        </button>)}
+        {!items.length&&<p>No {tab.toLowerCase()} ideas.</p>}
+        <button className="primary" onClick={()=>{dialog.current.close();askOwner()}}><Plus/>Ask for an idea</button>
+      </div>
+    </dialog>,document.body)}
   </>
 }
 
@@ -147,6 +173,7 @@ function TeamEditor({data,flow,save,busy,error}){
       <div className="drawerBar"><strong>Edit team</strong><button className="right" aria-label="Close team editor" onClick={()=>dialog.current.close()}><X/></button></div>
       <div className="drawerBody rosterEditor">
         <h2>Project team</h2>
+        <p>Product Owner suggests an idea. You decide whether it goes to the Manager.</p>
         <p>Choose read-only specialists for new team tasks. Tasks already queued or running keep their team.</p>
         <div className="rosterPath">Manager → Developer → Checks → Reviewer → You</div>
         <p>Core steps stay in place. Specialists at the same step work in parallel and each uses one call per pass.</p>
@@ -182,7 +209,7 @@ function TeamEditor({data,flow,save,busy,error}){
   </>
 }
 
-export function Team({data,draft,error,go,t,online,composer,children,save,busy}){
+export function Team({data,draft,askOwner,error,go,t,online,composer,children,save,busy}){
   const {team,history}=data
   const running=history.filter(h=>['running','stopping','pausing'].includes(h.status))
   const flow=data.flows[draft.workflow]
@@ -249,10 +276,11 @@ export function Team({data,draft,error,go,t,online,composer,children,save,busy})
     {rows(tasks)}
   </section>
   return <div className="office">
-    <Floor hover={hover} online={online} stations={stations} open={open}>
+    <Floor askOwner={askOwner} hover={hover} online={online} stations={stations} open={open}>
       {desk=><>
     <div className="wrap officeTools">
       <TeamEditor {...{data,flow,save,busy,error}}/>
+      <Ideas {...{history,open,askOwner}}/>
       <small role="status">{running.length} active · {team.queue.length} queued · {all.current.length} open</small>
       <div className="boardSearch"><Search/><input type="search" aria-label="Search tasks" placeholder="Search tasks" value={query} onChange={e=>search(e.target.value)}/></div>
       <select aria-label="Filter by status" value={filter} onChange={e=>filterBy(e.target.value)}>

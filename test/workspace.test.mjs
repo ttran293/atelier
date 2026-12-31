@@ -1,3 +1,4 @@
+import './isolated-home.mjs'
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync,mkdirSync,writeFileSync,readFileSync} from 'node:fs';
@@ -316,7 +317,7 @@ test('dependencies wait for success and daily thresholds survive restart',async 
   assert.match(m.detail(next).error,/daily token/);
   const again=open(t,root);
   assert.equal(again.team().spent,60);
-  assert.equal(again.team().roles[0].capacity,2);
+  assert.equal(again.team().roles.find(role=>role.name==='Manager').capacity,2);
   again.configure({capacity:{Manager:2},dailyTokens:100});
   act(again,again.detail(next),'continue');
   assert.equal((await settled(again,next)).status,'answered');
@@ -411,4 +412,159 @@ test('project team placements drive preview, execution and revisions without cha
   m.store.put('settings','agents',agents.map(a=>({...a,placement:'off'})))
   assert.equal(m.preview(options).calls,3)
   assert.deepEqual((await settled(m,id)).steps.map(s=>s.name),names(r.queue))
+})
+
+test('idea decisions survive restart and enforce the total budget',async t=>{
+  const root=project(t),m=open(t,root)
+  for(const goal of ['@Product Owner prioritize navigation','Suggest one product improvement','Brainstorm ideas'])
+    assert.equal(m.preview({...opts,strategy:'auto',goal}).kind,'idea')
+  const id=m.start({...opts,strategy:'idea',calls:1,autopilot:true})
+  const proposal=await settled(m,id)
+  const again=open(t,root)
+  assert.throws(()=>act(again,proposal,'approveIdea',{contract:{objective:'Improve it',criteria:'Has a test'}}),/Insufficient calls/)
+  assert.equal(again.detail(id).status,'idea')
+  act(again,proposal,'stop')
+  assert.equal(again.detail(id).status,'stopped')
+  assert.equal(again.detail(id).steps.length,1)
+})
+
+test('feature map links tests and relevant context, with approval required after refinement',async t=>{
+  const root=project(t)
+  execFileSync('git',['init','-q'],{cwd:root})
+  for(const file of ['filter.ts','filter.test.ts','unrelated.ts','.hidden.ts'])writeFileSync(join(root,file),'example')
+  execFileSync('git',['add','--','filter.ts','filter.test.ts','unrelated.ts','.hidden.ts'],{cwd:root})
+  const calls=[]
+  const m=open(t,root,async req=>{
+    calls.push(JSON.parse(req.input))
+    return 'Title: Improve filter\nImpact: High\nEffort: Low\nConfidence: Medium\nCheck focus.'
+  })
+  m.store.remember('Preserve focus','filter.ts',false,undefined,'Design','Filter')
+  const map=m.store.refreshMap()
+  assert.equal(map.total,2)
+  assert.deepEqual(map.features.find(f=>f.name==='Filter').tests,['filter.test.ts'])
+  assert.equal(m.store.recall('filter').length,1)
+  assert.equal(m.store.recall('unrelated').length,0)
+  assert.equal(open(t,project(t)).store.featureMap(),undefined)
+  await settled(m,m.start({...opts,strategy:'ask',goal:'Explain filter'}))
+  assert.deepEqual(calls[0].featureMap.map(f=>f.name),['Filter'])
+  const id=m.start({...opts,strategy:'idea',goal:'Suggest ideas',autopilot:true})
+  const idea=await settled(m,id)
+  assert.equal(calls[1].recentWork.length,1)
+  assert.equal(calls[1].notes.length,1)
+  assert.equal(idea.ideaRatings.impact,'high')
+  writeFileSync(join(root,'filter.ts'),'changed')
+  act(m,idea,'refineIdea',{text:'Focus on accessibility'})
+  const revised=await settled(m,id)
+  assert.equal(revised.status,'idea')
+  assert.equal(revised.steps.length,2)
+  assert.equal(calls[2].notes.length,0)
+  assert.equal(calls[2].messages[0].text,'Focus on accessibility')
+  assert.throws(()=>act(m,idea,'approveIdea'),/changed/)
+})
+
+test('reviewed contract survives restart and forecast does not launch the Manager',async t=>{
+  const root=project(t),inputs=[]
+  const m=open(t,root,async req=>{
+    inputs.push(JSON.parse(req.input))
+    return inputs.length===1?'Title: Faster search\nAssumption not approved\n**Acceptance criteria**\n- Search works':provider(req)
+  })
+  m.store.put('settings','profile',{audience:'Readers'})
+  const id=m.start({...opts,strategy:'idea',scope:['src/'],autopilot:false})
+  const idea=await settled(m,id)
+  assert.equal(inputs[0].productProfile.audience,'Readers')
+  assert.equal(idea.draft.criteria,'- Search works')
+  const contract={...idea.draft,objective:'Keyboard search'}
+  assert.throws(()=>m.forecast(id,{...contract,scope:['../outside']}),/relative/)
+  assert.throws(()=>act(m,idea,'approveIdea'),/criteria/)
+  const preview=m.forecast(id,contract)
+  assert.equal(preview.remaining,idea.maxCalls-1)
+  assert.equal(preview.stages[0][0],'Manager')
+  assert.equal(inputs.length,1)
+  act(m,idea,'approveIdea',{contract})
+  await settled(m,id)
+  const again=open(t,root),task=again.detail(id)
+  assert.equal(task.contract.autopilot,false)
+  assert.deepEqual(task.contract.scope,['src'])
+  assert.equal(inputs[1].approvedContract.objective,'Keyboard search')
+  assert.doesNotMatch(JSON.stringify(inputs[1]),/Assumption not approved/)
+  assert.ok(again.store.list('event').some(e=>e.id===id&&e.text==='Idea approved'))
+})
+
+test('sandbox failure pauses before a call, supports selected files and skips text tasks',async t=>{
+  const root=project(t),s=new Store(root),calls=[]
+  handles.get(root).push(s.db)
+  let probes=0
+  const m=new Manager(s,()=>{},async req=>{calls.push(req);return provider(req)},true,async()=>{probes++;return 'Read probe failed'})
+  const ask={...opts,strategy:'ask'}
+  const task=await settled(m,m.start(ask))
+  assert.equal(task.status,'blocked')
+  assert.equal(task.steps.length,0)
+  assert.equal(calls.length,0)
+  writeFileSync(join(root,'filter.ts'),'const filter=1')
+  const answer=await settled(m,m.start({...ask,scope:['filter.ts']}))
+  assert.equal(answer.status,'answered')
+  assert.equal(JSON.parse(calls[0].input).sources[0].text,'const filter=1')
+  assert.match(calls[0].instructions,/Do not call tools/)
+  await settled(m,m.start({...ask,workflow:'brief'}))
+  assert.equal(probes,2)
+  assert.equal(JSON.parse(calls[1].input).sources,undefined)
+})
+
+test('curated journeys match by behavior and invalidate on edits or moved paths',async t=>{
+  const root=project(t),m=open(t,root)
+  const git=(...args)=>execFileSync('git',args,{cwd:root})
+  git('init','-q')
+  for(const f of ['filter.ts','filter.test.ts'])writeFileSync(join(root,f),'init')
+  git('add','--','filter.ts','filter.test.ts')
+  const data={name:'Filter records',steps:'Select category',criteria:'Only matching records appear',files:['filter.ts','filter.test.ts'],tickets:[]}
+  m.store.saveJourney(data)
+  assert.equal(m.store.refreshMap().reused,2)
+  assert.equal(m.store.matchJourneys('category',false).length,1)
+  assert.equal(m.store.matchJourneys('unrelated',false).length,0)
+  const id=m.start({...opts,strategy:'ask',goal:'Filter records'})
+  assert.equal((await settled(m,id)).journeys[0].name,data.name)
+  writeFileSync(join(root,'filter.ts'),'edit')
+  assert.equal(m.store.matchJourneys('category',true).length,0)
+  git('mv','filter.test.ts','records.test.ts')
+  const map=m.store.refreshMap()
+  assert.deepEqual([map.reused,map.removed,map.added],[1,1,1])
+  assert.deepEqual(m.store.journeys()[0].stale,data.files)
+  assert.throws(()=>m.store.saveJourney(data),/tracked/)
+})
+
+test('Product Owner remembers archived declines and flags similar proposals',async t=>{
+  const root=project(t),calls=[]
+  const m=open(t,root,async req=>{
+    calls.push(JSON.parse(req.input))
+    return 'Title: Show the result count\nImpact: High\nConfidence: Medium\nEffort: Low'
+  })
+  const start=()=>m.start({...opts,strategy:'idea'})
+  const one=await settled(m,start())
+  act(m,one,'stop')
+  act(m,m.detail(one.id),'archive')
+  const two=await settled(m,start())
+  assert.match(calls[1].declinedIdeas[0],/result count/)
+  assert.match(two.similarWork[0],/result count/)
+  assert.equal(two.status,'idea')
+})
+
+test('local onboarding suggests only documented profile fields and locates subprojects',async t=>{
+  const {metadata}=await import('../dist/setup.js')
+  const root=project(t)
+  const git=(...args)=>execFileSync('git',args,{cwd:root})
+  git('init','-q')
+  mkdirSync(join(root,'client'))
+  writeFileSync(join(root,'package.json'),JSON.stringify({description:'A sample index',dependencies:{react:'^19.0.0'},scripts:{test:'exit 1'}}))
+  writeFileSync(join(root,'README.md'),'Audience: Readers\nPriority: Navigation')
+  writeFileSync(join(root,'client','package.json'),'{}')
+  writeFileSync(join(root,'client','AGENTS.md'),'Read this first')
+  git('add','--','package.json','README.md','client')
+  git('-c','user.name=Fixture','-c','user.email=test@example.com','commit','-qm','setup')
+  const info=metadata(root)
+  assert.deepEqual(info.packages,['client'])
+  assert.deepEqual(info.instructions,['client/AGENTS.md'])
+  assert.deepEqual(info.stack,['react ^19.0.0'])
+  assert.deepEqual(info.scripts,['test'])
+  assert.deepEqual(info.draft,{objective:'A sample index',audience:'Readers',priority:'Navigation',measure:'',avoid:''})
+  assert.equal(open(t,root).store.get('settings','profile'),undefined)
 })

@@ -321,7 +321,7 @@ aside .eyebrow{color:var(--muted);font-size:10px;letter-spacing:.14em}
 .dot.failed{background:var(--error)}
 .tag:is(.running,.queued),.notice{color:var(--info);background:#eaf2fb;border-color:#b2cce5}
 .tag:is(.applied,.answered,.accepted,.planned),.taskDrawer .approved{color:var(--success);background:#eaf5ec;border-color:#b2d1be}
-.tag:is(.review,.paused,.waiting,.needs-review,.needs-inspection){color:var(--warning);background:#fcf0d9;border-color:#dcc294}
+.tag:is(.idea,.review,.paused,.waiting,.needs-review,.needs-inspection){color:var(--warning);background:#fcf0d9;border-color:#dcc294}
 .tag.blocked,.alert{color:var(--error);background:#fff0ed;border-color:#e6bcb4}
 .panel,.notice,.composer,.picker:not(.shell){border:1px solid var(--ink);border-radius:14px;box-shadow:none}
 .composer:focus-within{border-color:#555249}
@@ -649,6 +649,7 @@ article:has(.office){margin-block:18px 0}
   .workerLine{flex-wrap:wrap}
 }
 
+.ideaDecision{display:grid;gap:14px}
 .rosterEditor{flex:1}
 .rosterEditor p,.memberRow small{color:var(--muted);line-height:1.5}
 .rosterPath{padding:12px;border:1px dashed #99958b;border-radius:10px;font:12px/1.6 var(--mono)}
@@ -665,3 +666,22 @@ article:has(.office){margin-block:18px 0}
   .route.extended{justify-content:safe center;overflow-x:auto}
   .route.extended li{min-width:146px}
 }
+
+.featureMap{max-height:32vh;overflow:auto;margin:10px 0 28px}
+.featureMap details{padding:10px 4px;border-bottom:1px dotted var(--line);overflow-wrap:anywhere}
+.featureMap small{margin-left:auto}
+.drawerBody button[aria-pressed=true]{background:var(--light);border-color:var(--ink)}
+.drawerBody>p+.primary,.drawerBody>.eventLine+.primary{margin-top:16px}
+
+.setup{padding:18px 0;margin-bottom:18px;border-bottom:1px dashed var(--line)}
+.setup details{margin-top:16px}
+.budgetWarning{color:var(--warning)}
+.ideaDecision .field{margin:0}
+
+.readiness{display:grid;grid-template-columns:auto 1fr;gap:10px 22px;font-size:13px}
+.readiness dt{font-weight:600}
+.readiness dd{margin:0;overflow-wrap:anywhere}
+.journeyLinks{max-height:170px;overflow:auto;padding:8px 0;margin:8px 0 16px;border-block:1px dotted var(--line)}
+.journeyLinks label{overflow-wrap:anywhere}
+.setup{overflow-wrap:anywhere}
+@media(max-width:540px){.readiness{grid-template-columns:1fr;gap:5px}.readiness dt{margin-top:8px}}

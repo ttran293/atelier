@@ -77,8 +77,8 @@ test('board groups all assignments once and separates stopped work',()=>{
 })
 
 test('match ticket, role and short title while reporting the actual live activity',()=>{
-  const h={ticket:'JEL-003',title:'Fix navigation',owners:['Developer'],status:'running',live:{activity:[{name:'Developer',event:'Running a command'}]}}
-  for(const query of ['jel-003','navigation','developer'])assert.ok(matches(h,query))
+  const h={ticket:'TST-003',title:'Fix navigation',owners:['Developer'],status:'running',live:{activity:[{name:'Developer',event:'Running a command'}]}}
+  for(const query of ['tst-003','navigation','developer'])assert.ok(matches(h,query))
   assert.equal(matches(h,'missing'),false)
   assert.equal(activity(h,'Developer'),'Running a command')
   h.live.checking='Running npm run lint'
@@ -96,8 +96,8 @@ test('board shows assigned specialists in workflow order and retains live assign
   const agents=[{name:'QA',placement:'review'},{name:'UX',placement:'develop'},{name:'API',placement:'develop'},{name:'Old',placement:'off'}]
   const team={roles:[{name:'Old',tasks:[]}]}
   const map=teamFloor(team,[],agents)
-  assert.deepEqual(map.map(s=>s.name),['Manager','UX','API','Developer','Checks','QA','Reviewer','You'])
-  assert.equal(map[2].parallel,true)
+  assert.deepEqual(map.map(s=>s.name),['Product Owner','Manager','UX','API','Developer','Checks','QA','Reviewer','You'])
+  assert.equal(map[3].parallel,true)
   team.roles[0].tasks=['still-working']
   assert.ok(teamFloor(team,[],agents).some(s=>s.name==='Old'))
 })
@@ -106,4 +106,12 @@ test('status colors separate failed checks, approvals, progress and success',()=
   for(const [status,tone] of Object.entries({blocked:'error','review changes':'warning','needs-review':'warning',running:'info',answered:'success',applied:'success',queued:'neutral'}))
     assert.equal(taskTone({status}),tone)
   assert.equal(taskTone({status:'needs-review',checks:{passed:1,total:2}}),'error')
+})
+
+test('Product Owner ideas wait for a decision in Needs you',()=>{
+  const rows=workspaceRows({roles:[]},[{id:'idea',status:'idea'}])
+  assert.equal(rows.stations[0].name,'Product Owner')
+  assert.deepEqual(rows.current[0].owners,['You'])
+  assert.equal(taskColumns(rows)[3].tasks[0].id,'idea')
+  assert.equal(taskTone(rows.current[0]),'warning')
 })

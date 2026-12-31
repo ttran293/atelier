@@ -48,6 +48,8 @@ export function Desk({kind,active}){
       <rect x="7" y="7" width="90" height="44" rx="3" fill="#ecdcc2"/>
       <path d="M10 15h20m46 31h13M12 41h7M75 12h15" stroke="#cfbca1"/>
       {kind==='execute'?<><Screen x={33} y={18} angle={-6} code/><Screen x={71} y={18} angle={6} code/></>:
+      kind==='product'?<><Note x={14} y={13} angle={-6}/><rect x="36" y="10" width="33" height="19" rx="2" fill={paper}/>
+        <path d="M41 15h22M41 20h12" stroke="#9e9684"/><path fill="#f5ce73" d="M54 18h11v9H54z"/><path fill="#9ccfc3" d="M40 18h10v9H40z"/></>:
       kind==='review'?<><Screen x={35} y={18} code/><Note x={64} y={10} angle={7}/><circle cx="75" cy="24" r="7" fill="#d5ece8" fillOpacity=".75"/><path d="M80 29l7 7" strokeWidth="3"/></>:
       kind==='out'?<><Note x={20} y={14} angle={-9}/><Note x={39} y={11} angle={4}/><path stroke="#a77530" strokeWidth="3" d="M61 28l5-15"/></>:
       <><Screen x={52} y={17}/><Note x={13} y={15} angle={-8}/></>}

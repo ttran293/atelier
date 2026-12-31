@@ -8,7 +8,7 @@ export function CheckReports({t,stamp}){
   const items=station?.items.filter(item=>item.rows?.length)
   if(!items?.length)return null
   return <details className="activityLog"><summary>Checks · {items.at(-1).label}</summary>
-    <div className="inspection">{items.map((item,i)=><div key={i}>
+    {t.proof&&<small>Patch fingerprint · {t.proof.slice(0,12)} · Base {t.base.slice(0,8)}</small>}<div className="inspection">{items.map((item,i)=><div key={i}>
       {items.length>1&&<small>Attempt {i+1}</small>}
       {item.rows.map((c,j)=><div key={j}><b>{c.passed?'Passed':'Failed'} · {c.name}</b><small>{stamp(c.time)} · exit {c.exit??'unknown'}</small><pre>{c.output||'No command output.'}</pre></div>)}
     </div>)}</div>
@@ -39,7 +39,7 @@ function useEffectForHandoffs(stations,previous){
   },[stations])
 }
 
-export function Floor({online,stations,children,open,hover}){
+export function Floor({askOwner,online,stations,children,open,hover}){
   const [inspect,select]=useState(null)
   const [over,setOver]=useState(null)
   const selected=stations.find(s=>s.id===inspect)
@@ -83,9 +83,10 @@ export function Floor({online,stations,children,open,hover}){
     {selected&&<div className="deskPopover" role="region" aria-label={selected.name+' assignments'}
       style={{'--desk-x':((stations.indexOf(selected)+.5)/stations.length*100)+'%'}}>
     <div className="deskInfo">
-      <span><strong>{selected.name}</strong> · {selected.description} · {selected.label}</span>
+      <span><strong>{selected.name}</strong> · {selected.kind==='product'?'Suggests improvements for your approval':selected.description} · {selected.label}</span>
       <button className="link" aria-label="Clear desk highlight" onClick={()=>select(null)}><X/></button>
     </div>
+    {selected.kind==='product'&&<button className="workerLine" onClick={()=>{select(null);askOwner()}}>Ask for an idea →</button>}
     {[...selected.items].sort((a,b)=>Number(a.status==='queued')-Number(b.status==='queued')).map(h=>{
       const slot=h.live?.workers.find(w=>w.name===selected.name)?.slot
       return <button key={h.id} className="workerLine" onClick={()=>open(h.id)}>

@@ -1,3 +1,4 @@
+import './isolated-home.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {DatabaseSync} from 'node:sqlite'
@@ -11,9 +12,6 @@ import {validateFiles} from '../dist/attachments.js'
 import {serve} from '../dist/server.js'
 import {once} from 'node:events'
 
-const home=mkdtempSync(join(tmpdir(),'af-state-'))
-process.env.AGENTFLOW_HOME=home
-test.after(()=>rmSync(home,{recursive:true,force:true,maxRetries:3}))
 function repo(t){
   const root=mkdtempSync(join(tmpdir(),'af-project-'))
   const git=(...args)=>execFileSync('git',args,{cwd:root,windowsHide:true})
@@ -281,4 +279,39 @@ for(const legacy of [false,true])test('Manager to local commit, prior answer = '
   assert.equal(git('log','-1','--format=%s'),'Update navigation')
   assert.equal(git('diff','--name-only','HEAD~','HEAD'),'file.txt')
   assert.equal(git('status','--porcelain'),'')
+})
+
+test('Product Owner waits for approval, then Manager gets the proposal on the same ticket before final patch approval',async t=>{
+  const root=repo(t),store=new Store(root),calls=[]
+  t.after(()=>store.db.close())
+  const proposal='Title: Improve the example\nReplace old with new in file.txt.'
+  const manager=new Manager(store,()=>{},async req=>{
+    calls.push(req)
+    req.usage(10)
+    if(req.name==='Product Owner')return proposal
+    if(req.stage==='execute')writeFileSync(join(req.directory,'file.txt'),'new\n')
+    return req.stage==='review'?verdict(true):'Ready'
+  })
+  const id=manager.start({...options,goal:'@ProductOwner suggest one idea',strategy:'auto',write:false,attachments:[image]})
+  const idea=await finish(manager,id)
+  assert.equal(idea.status,'idea')
+  assert.equal(idea.title,'Improve the example')
+  assert.equal(idea.queue.length,0)
+  assert.equal(calls.length,1)
+  assert.equal(calls[0].write,false)
+  const command={id,revision:idea.revision,contract:{objective:'Improve the example',criteria:'Replace old with new in file.txt.',checks:['test']}}
+  for(const action of ['continue','approve','handoff','retry'])assert.throws(()=>manager.act({...command,action}))
+  assert.equal(manager.forecast(id,command.contract).revisionCalls,2)
+  manager.act({...command,action:'approveIdea'})
+  assert.throws(()=>manager.act({...command,action:'approveIdea'}))
+  const result=await finish(manager,id)
+  assert.equal(result.ticket,idea.ticket)
+  assert.deepEqual(calls.map(c=>c.name),['Product Owner','Manager','Developer','Reviewer'])
+  assert.equal(JSON.parse(calls[1].input).approvedContract.objective,'Improve the example')
+  assert.deepEqual(result.options.scope,['file.txt'])
+  assert.ok(result.proof)
+  assert.ok(result.checks.some(c=>c.name==='npm run test'&&c.passed))
+  assert.equal(calls[1].images.length,1)
+  assert.equal(result.status,'review changes')
+  assert.equal(readFileSync(join(root,'file.txt'),'utf8'),'old\n')
 })

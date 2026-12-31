@@ -2,6 +2,24 @@
 
 Run reusable planning, execution and review workflows with your Codex ChatGPT login. Both code and brief use the Codex SDK. No Agents SDK or API key is required.
 
+See [Product direction and next milestones](ROADMAP.md) before planning new features.
+
+## Framework tests
+
+Run `npm test` from the Atelier repository. Tests use synthetic data, disposable repositories and local test servers on temporary ports. Suites that use storage or the CLI import `test/isolated-home.mjs` to keep their databases and run history separate from registered projects. No customer checkout or live model call is needed.
+
+## Project intelligence
+
+Start in **Knowledge → Project setup**. Save the product profile to guide new repository tasks. Adding a trusted project opens setup with local Git, package, instruction and script metadata. Review proposed fields from package.json and README.md before saving. **Check readiness** runs a read-only Codex CLI sandbox probe and a local headless browser smoke test with a temporary profile. Neither runs project scripts or calls a model. Results apply to the sample file and local test page only.
+
+Each live dashboard repository stage tests access before starting its model calls. A failed probe can fall back to explicitly scoped small source files, supplied attachments, an existing diff or Product Owner notes. Without usable context, check sandbox permissions and retry, or start a follow-up naming specific source files. A successful probe does not establish application-level browser access. Mark unlinked notes persistent only for decisions that should survive commits.
+
+Open **Knowledge → Build map** to group tracked source and test paths. Link a path to a note, choose a category and save. The map is a local filename index. Review guesses before relying on them. Product Owner requests build it automatically. Once enabled, new repository tasks refresh it. Notes linked to changed files are excluded until verified.
+
+After building the map, use **Add journey** to record a user flow, expected behavior, tracked files and optional ticket IDs. Changed or missing links require verification. New repository requests can include two matching journeys. The task drawer shows selection reasons. The Product Owner receives recent declines and flags potential duplicates by title.
+
+Use **Ideas** to compare suggestions or request one. Open a ticket to see its project context, discuss a revision or send the latest proposal to the Manager. Each revision uses one additional call from the same budget. Declined ideas remain in Dismissed. The final patch still needs separate approval.
+
 ## Quick start on Windows
 
 The prepared project folder already has dependencies and compiled code. For a new copy from the zip, install Node.js 22.13+ and run these commands in the extracted folder.
@@ -56,6 +74,8 @@ Choose **Ask reviewer again** on the original task and add new evidence to reass
 A new follow-up creates a separate conversation. **Return to original task** takes you back to the review controls. Dashboard URLs include the project and task IDs so you can reopen the same conversation after refreshing.
 
 ### Agents, memory and usage
+
+Select the **Product Owner** desk and **Ask for an idea**, or start a prompt with `@ProductOwner`. One read-only call proposes a focused improvement. Open the ticket in **Needs you** to decline it or approve it for the Manager. Review the proposed objective and acceptance criteria, fill any gaps and specify exclusions. Confirm allowed paths, trusted checks and automatic continuation. The preview counts planned calls against the remaining budget. It also shows the cost of one automatic revision when enabled in the workflow. It cannot predict token consumption. Approval continues the same ticket with the saved team. Edits still require separate final approval. Ordinary tasks skip ideation.
 
 Use **Edit team** on the board to add a specialist before development or review, create a new specialist, or remove one from automatic routing. **As needed** uses the task and profile. **Off** keeps the specialist available for explicit assignments. Specialists at the same step work in parallel and each consumes one call per pass. These project defaults affect new team tasks and investigations. Direct questions and plan-only requests keep their short routes. Queued and active tasks retain their original team. Explicit workflow stages take precedence.
 

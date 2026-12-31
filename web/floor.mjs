@@ -3,7 +3,7 @@ const entry={id:'in',name:'Inbox',kind:'in',label:'Task received'}
 const checks=(rows=[],label)=>({id:'checks',kind:'checks',name:'Checks',rows,
   label:label|| (rows.some(r=>!r.passed)?'Checks failed':rows.length+' passed')})
 const active=['running','pausing','stopping']
-const decisions=['needs-review','review changes']
+const decisions=['idea','needs-review','review changes']
 function person(s){
   const id='agent:'+s.name
   const kind=s.stage
@@ -46,7 +46,7 @@ export function floor(t){
     if(t.write&&b[0].stage==='execute'&&!(i===0&&t.checking))pending.push([checks([],'Verification')])
   }
   const handoff={id:'out',name:'You',kind:'out',label:({
-    'review changes':'Awaiting approval','needs-review':t.evidenceNeeded?'Evidence needed':'Decision needed',
+    idea:'Approve idea','review changes':'Awaiting approval','needs-review':t.evidenceNeeded?'Evidence needed':'Decision needed',
     applied:'Applied',accepted:'Accepted',answered:'Answer ready',planned:'Plan ready',
     'needs-inspection':'Inspect changes',waiting:'Waiting for you',paused:'Paused'
   })[t.status]||'Your decision'}
@@ -95,7 +95,7 @@ export function teamFloor(team,history,agents=[],flow={}){
     const r=roles.get(name)
     return station(name,kind,(r?.tasks||[]).filter(id=>!checking.has(id)),(r?.capacity||1)+' simultaneous assignment'+(r?.capacity===1?'':'s'))
   }
-  const placed=new Set(['Manager','Developer','Reviewer','Checks','You'])
+  const placed=new Set(['Product Owner','Manager','Developer','Reviewer','Checks','You'])
   const group=names=>{
     const result=[]
     for(const name of names){
@@ -114,12 +114,12 @@ export function teamFloor(team,history,agents=[],flow={}){
     const target=r.name==='QA'&&agents.some(a=>a.name===r.name)?after:before
     target.push(role(r.name,'auxiliary'))
   }
-  return [...start,role('Manager','plan'),...before,...develop,role('Developer','execute'),
+  return [role('Product Owner','product'),...start,role('Manager','plan'),...before,...develop,role('Developer','execute'),
     station('Checks','checks',checking,'Verification runs in an isolated copy.'),...after,...review,role('Reviewer','review'),
     station('You','out',needs.map(h=>h.id),'Tasks awaiting your decision or intervention.')]
 }
 
-const statuses={'review changes':'Awaiting approval','needs-review':'Changes requested','needs-inspection':'Inspect changes',
+const statuses={idea:'Idea awaiting approval','review changes':'Awaiting approval','needs-review':'Changes requested','needs-inspection':'Inspect changes',
   waiting:'Waiting for you',paused:'Paused',blocked:'Blocked',queued:'Queued',running:'Working',pausing:'Pausing',stopping:'Stopping',
   answered:'Answered',applied:'Applied',accepted:'Accepted',planned:'Plan ready',stopped:'Stopped'}
 
@@ -148,7 +148,7 @@ export function workspaceRows(team,history,agents,flow){
 
 export function taskTone(h){
   if(['blocked','failed','error'].includes(h.status)||h.checks?.passed<h.checks?.total)return 'error'
-  if(['needs-review','needs-inspection','review changes','waiting','paused','pausing'].includes(h.status))return 'warning'
+  if(['idea','needs-review','needs-inspection','review changes','waiting','paused','pausing'].includes(h.status))return 'warning'
   if(['applied','accepted','answered','planned'].includes(h.status))return 'success'
   return h.status==='running'?'info':'neutral'
 }
@@ -169,7 +169,7 @@ export function activity(h,name){
   if(h.status==='queued')return h.reason||'Waiting for '+(h.assigned?.join(' + ')||'a team slot')
   if(h.status==='running'){
     const event=h.live?.activity.find(a=>a.name===name)?.event
-    return event||({Manager:h.kind==='ask'?'Answering':'Planning',Developer:'Preparing changes',Reviewer:'Reviewing',Checks:'Verifying',Assistant:'Answering'})[name]||'Working'
+    return event||({'Product Owner':'Developing an idea',Manager:h.kind==='ask'?'Answering':'Planning',Developer:'Preparing changes',Reviewer:'Reviewing',Checks:'Verifying',Assistant:'Answering'})[name]||'Working'
   }
   if(h.commit)return 'Committed · '+h.commit.slice(0,7)
   if(h.status==='review changes')return 'Ready for approval'

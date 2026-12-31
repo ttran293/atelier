@@ -15,7 +15,7 @@ const allowed = new Set([
 
 // Resolve the CLI from the SDK so the check uses the same installation as exec.
 const sdk = createRequire(import.meta.resolve("@openai/codex-sdk"));
-const cli = join(dirname(sdk.resolve("@openai/codex/package.json")), "bin", "codex.js");
+export const cli = join(dirname(sdk.resolve("@openai/codex/package.json")), "bin", "codex.js");
 
 function checkLogin(env: Record<string, string>) {
   const result = spawnSync(process.execPath, [cli, "login", "status"], {

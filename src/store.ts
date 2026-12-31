@@ -7,7 +7,8 @@ import {workspace,defaults as standard} from "./workspace.js";
 import {head} from "./isolation.js";
 import {defaults,type Specialist} from "./routing.js";
 
-export type Note={id:string;text:string;source:string;version:string;updated:string;pin:boolean};
+import {scan,score,type category,type Journey} from "./intelligence.js";
+export type Note={persistent?:boolean;category?:typeof category.options[number];feature?:string;id:string;text:string;source:string;version:string;updated:string;pin:boolean};
 export class Store {
   db:DatabaseSync;
   readonly dir:string;
@@ -45,7 +46,7 @@ export class Store {
     const row=this.db.prepare("SELECT value FROM records WHERE kind=? AND key=?").get(kind,key);
     return row?JSON.parse(String(row.value)):undefined;
   }
-  agents(){return this.get<Specialist[]>("settings","agents")??defaults;}
+  agents(){return (this.get<Specialist[]>("settings","agents")??defaults).filter(a=>!/^product[_-]?owner$/i.test(a.name));}
   terminalRuns(){
     return [join(this.dir,"runs"),join(this.root,".agentflow","runs")].filter(dir=>existsSync(dir)).flatMap(dir=>readdirSync(dir).filter(f=>/^[a-f0-9-]{36}\.json$/.test(f)).flatMap(file=>{
       try{
@@ -62,16 +63,43 @@ export class Store {
       return createHash("sha256").update(readFileSync(file)).digest("hex");
     }catch{return "";}
   }
-  remember(text:string,source:string,pin:boolean,id=randomUUID() as string){
+  remember(text:string,source:string,pin:boolean,id=randomUUID() as string,category?:Note["category"],feature?:string,persistent=false){
     const version=this.version(source);
     if(source&&!version)throw new PublicError("Choose a project file under 2 MB outside hidden folders.");
-    this.put("memory",id,{id,text,source,version,pin,updated:new Date().toISOString()});
+    this.put("memory",id,{id,text,source,version,pin,category,feature,persistent:persistent&&!source,updated:new Date().toISOString()});
   }
-  notes(){return this.list<Note>("memory").map(n=>({...n,stale:n.version!==this.version(n.source)}));}
-  recall(goal:string){
-    const words=new Set(goal.toLowerCase().match(/[\p{L}\d_-]{3,}/gu)??[]);
-    return this.notes().filter(n=>!n.stale).map(n=>({n,score:n.pin?1000:[...words].filter(w=>n.text.toLowerCase().includes(w)).length}))
-      .filter(x=>x.score).sort((a,b)=>b.score-a.score).slice(0,4).map(({n})=>({source:n.source||"Project note",text:n.text.slice(0,1200)}));
+  notes(){return this.list<Note>("memory").map(n=>({...n,stale:!n.persistent&&n.version!==this.version(n.source)}));}
+  featureMap(){return this.get<ReturnType<typeof scan>>("settings","features");}
+  refreshMap(){
+    const map=scan(this.root,this.featureMap());
+    this.put("settings","features",map);
+    return map;
+  }
+  saveJourney(data:Omit<Journey,"id"|"versions"|"updated">&{id?:string}){
+    const known=new Set(this.refreshMap().features.flatMap(f=>[...f.files,...f.tests]));
+    if(data.files.some(p=>!known.has(p)))throw new PublicError("Select tracked files from the feature map.");
+    const tickets=new Set(this.list<{ticket:string}>("summary").map(t=>t.ticket));
+    if(data.tickets.some(t=>!tickets.has(t)))throw new PublicError("Choose ticket IDs from this project.");
+    const versions=data.files.map(p=>this.version(p));
+    if(versions.some(v=>!v))throw new PublicError("A linked source is missing or larger than 2 MB.");
+    const id=data.id??randomUUID();
+    this.put("journey",id,{...data,id,versions,updated:new Date().toISOString()});
+  }
+  journeys(){
+    const known=new Set(this.featureMap()?.features.flatMap(f=>[...f.files,...f.tests]));
+    return this.list<Journey>("journey").map(({versions,...j})=>({...j,
+      stale:j.files.filter((p,i)=>!known.has(p)||versions[i]!==this.version(p))}));
+  }
+  matchJourneys(goal:string,owner:boolean){
+    return this.journeys().filter(j=>!j.stale.length).map(j=>({j,n:4*score(goal,j.name)+score(goal,j.steps+" "+j.files.join(" "))}))
+      .filter(x=>owner||x.n).sort((a,b)=>b.n-a.n).slice(0,2)
+      .map(({j,n})=>({name:j.name,steps:j.steps,criteria:j.criteria,files:j.files,tickets:j.tickets,reason:n?"Matches the request or project priority":"Recent verified journey"}));
+  }
+  recall(goal:string,owner=false,linked:string[]=[]){
+    return this.notes().filter(n=>!n.stale).map(n=>({n,score:(n.pin?1000:0)+(linked.includes(n.source)?100:0)+score(goal,n.text)+
+      (n.feature?4*score(goal,n.feature):0)+(owner&&["Product","Design","Lesson","Decision"].includes(n.category??"")?2:0)}))
+      .filter(x=>x.score).sort((a,b)=>b.score-a.score).slice(0,4)
+      .map(({n})=>({source:[n.category,n.feature,n.source||"Project note"].filter(Boolean).join(" · "),reason:n.pin?"Pinned":linked.includes(n.source)?"Linked journey":score(goal,n.text+" "+(n.feature??""))?"Request match":"Product context",text:n.text.slice(0,1200)}));
   }
   get local(){return join(this.dir,"workflows.json");}
   get file(){

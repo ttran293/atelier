@@ -8,9 +8,13 @@ import {teamSettings} from "./team.js";
 import {command,Manager} from "./manager.js";
 import {scripts} from "./checks.js";
 import {Store} from "./store.js";
+import {profile,contract,metadata,readiness} from "./setup.js";
+import {category,journey} from "./intelligence.js";
 import {specialist,start} from "./routing.js";
 
 const action=z.discriminatedUnion("type",[
+  z.object({type:z.literal("journey"),journey}),
+  z.object({type:z.literal("removeJourney"),id:z.uuid()}),
   z.object({type:z.literal("project"),path:z.string().trim().min(1)}),
   z.object({type:z.literal("start"),options:start}),
   z.object({type:z.literal("preview"),options:start}),
@@ -18,7 +22,11 @@ const action=z.discriminatedUnion("type",[
   z.object({type:z.literal("team"),settings:teamSettings}),
   z.object({type:z.literal("agents"),agents:z.array(specialist).max(32)}),
   z.object({type:z.literal("flows"),raw:z.string(),expected:z.string()}),
-  z.object({type:z.literal("note"),text:z.string().trim().min(1).max(6000),source:z.string().trim(),pin:z.boolean(),id:z.uuid().optional()}),
+  z.object({type:z.literal("map")}),
+  z.object({type:z.literal("inspect")}),
+  z.object({type:z.literal("profile"),profile}),
+  z.object({type:z.literal("forecast"),id:z.uuid(),contract}),
+  z.object({type:z.literal("note"),category:category.optional(),persistent:z.boolean().optional(),feature:z.string().trim().max(180).optional(),text:z.string().trim().min(1).max(6000),source:z.string().trim(),pin:z.boolean(),id:z.uuid().optional()}),
   z.object({type:z.literal("forget"),id:z.uuid()})
 ]);
 
@@ -87,6 +95,11 @@ export function serve(root=process.cwd(),provider?:Provider) {
         switch(a.type){
           case "project":{
             const id=register(a.path);
+            const project=projects.get(id)!.store;
+            if(!project.get("settings","health")){
+              project.put("settings","health",metadata(project.root));
+              try{project.refreshMap();}catch{/* Setup remains available without Git indexing. */}
+            }
             if(id!=="home")home.put("project",id,{id,path:projects.get(id)!.store.root});
             change();return json(200,{project:id});
           }
@@ -96,12 +109,18 @@ export function serve(root=process.cwd(),provider?:Provider) {
           case "team":manager.configure(a.settings);break;
           case "agents":{
             const names=a.agents.map(x=>x.name.toLowerCase());
-            if(new Set(names).size!==names.length||names.some(n=>["manager","team","reviewer","developer","assistant","analyst","checks","you"].includes(n)))
+            if(new Set(names).size!==names.length||names.some(n=>["manager","team","reviewer","developer","assistant","analyst","checks","you","productowner","product-owner","product_owner"].includes(n)))
               throw new PublicError("Use unique specialist names outside the built-in team.");
             s.put("settings","agents",a.agents);break;
           }
           case "flows":s.saveFlows(a.raw,a.expected);break;
-          case "note":s.remember(a.text,a.source,a.pin,a.id);break;
+          case "forecast":return json(200,manager.forecast(a.id,a.contract));
+          case "profile":s.put("settings","profile",a.profile);break;
+          case "inspect":s.put("settings","health",await readiness(s.root));break;
+          case "journey":s.saveJourney(a.journey);break;
+          case "removeJourney":s.remove("journey",a.id);break;
+          case "map":s.refreshMap();break;
+          case "note":s.remember(a.text,a.source,a.pin,a.id,a.category,a.feature,a.persistent);break;
           case "forget":s.remove("memory",a.id);break;
         }
         change();return json(200,{ok:true});
@@ -109,7 +128,7 @@ export function serve(root=process.cwd(),provider?:Provider) {
       if(req.method!=="GET")return json(405,{error:"Method not allowed."});
       const id=url.searchParams.get("task");
       return json(200,{projects:[...projects].map(([id,m])=>({id,name:basename(m.store.root),path:m.store.root,active:m.active.size})),
-        team:manager.team(),scripts:scripts(s.root),agents:s.agents(),flows:s.flows(),raw:readFileSync(s.file,"utf8"),notes:s.notes(),history:manager.summaries(),terminal:s.terminalRuns(),
+        team:manager.team(),scripts:scripts(s.root),agents:s.agents(),flows:s.flows(),raw:readFileSync(s.file,"utf8"),profile:s.get("settings","profile"),health:s.get("settings","health"),journeys:s.journeys(),featureMap:s.featureMap(),notes:s.notes(),history:manager.summaries(),terminal:s.terminalRuns(),
         task:id?manager.detail(id):null});
     }catch(e){
       return json(400,{error:e instanceof PublicError?e.message:e instanceof z.ZodError?
